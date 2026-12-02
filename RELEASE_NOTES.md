@@ -1,0 +1,2 @@
+- Notify: new Collection mode — pick up to 3 posters for one notification
+- Single-title notifications send the portrait poster (shown on the right)

@@ -1,0 +1,119 @@
+rules_version = '2';
+
+// Cinedor Firestore rules
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      return request.auth != null && request.auth.uid == 'xCbK5jp6PNf8UvTIE4mZYYLhpBj2';
+    }
+
+    // Moderators: staff/{uid} with active == true and a list of permissions
+    function staffDoc() {
+      return get(/databases/$(database)/documents/staff/$(request.auth.uid)).data;
+    }
+    function hasPerm(p) {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/staff/$(request.auth.uid))
+        && staffDoc().active == true
+        && p in staffDoc().perms;
+    }
+
+    match /staff/{uid} {
+      allow read: if isAdmin() || (request.auth != null && request.auth.uid == uid);
+      allow write: if isAdmin();
+    }
+
+    // Phone stats (country, model)
+    match /devices/{uid} {
+      allow read: if isAdmin() || hasPerm('users');
+      allow create, update: if request.auth != null && request.auth.uid == uid;
+      allow delete: if isAdmin();
+    }
+
+    // Feedback
+    match /feedback/{id} {
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0
+        && request.resource.data.message.size() <= 2000;
+      allow read: if isAdmin() || hasPerm('feedback') || (request.auth != null && resource.data.uid == request.auth.uid);
+      allow update, delete: if isAdmin() || hasPerm('feedback');
+    }
+
+    // Notifications list for the 🔔 inbox
+    match /notifications/{id} {
+      allow read: if true;
+      allow write: if isAdmin() || hasPerm('notify');
+    }
+
+    // Posters uploaded from the Admin app (served to phones by the admin worker at /p/<id>)
+    match /posters/{id} {
+      allow read: if true;
+      allow write: if isAdmin() || hasPerm('popups');
+    }
+
+    // App settings: popups, ads, maintenance, force update
+    match /config/{id} {
+      allow read: if true;
+      allow write: if isAdmin() || hasPerm('popups') || hasPerm('ads');
+    }
+
+    // Premium codes: a code works on ONE phone. The first phone that uses it owns it
+    // (usedDevice). The same phone may claim it again after reinstalling (new usedBy only).
+    function codeDoc(code) {
+      return get(/databases/$(database)/documents/codes/$(code)).data;
+    }
+    function codeAfter(code) {
+      return getAfter(/databases/$(database)/documents/codes/$(code)).data;
+    }
+
+    match /codes/{code} {
+      allow get: if request.auth != null;
+      allow list, create, delete: if isAdmin() || hasPerm('premium');
+      allow update: if isAdmin() || hasPerm('premium')
+        // first use, from one phone
+        || (request.auth != null
+            && resource.data.used == false
+            && request.resource.data.used == true
+            && request.resource.data.usedBy == request.auth.uid
+            && request.resource.data.usedDevice is string
+            && request.resource.data.usedDevice.size() >= 16
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used', 'usedBy', 'usedAt', 'usedDevice']))
+        // same phone after a reinstall: only the owner id changes
+        || (request.auth != null
+            && resource.data.used == true
+            && resource.data.get('usedDevice', '') != ''
+            && request.resource.data.usedBy == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedBy']));
+    }
+
+    // Premium status per install: only created together with using a code on this phone
+    match /premium/{uid} {
+      allow read: if (request.auth != null && request.auth.uid == uid) || isAdmin() || hasPerm('premium');
+      allow create, update: if isAdmin() || hasPerm('premium')
+        || (request.auth != null && request.auth.uid == uid
+            && request.resource.data.days == codeDoc(request.resource.data.code).days
+            && codeAfter(request.resource.data.code).usedBy == uid
+            && (
+              // new code: starts now, locked to this phone
+              (codeDoc(request.resource.data.code).used == false
+                && request.resource.data.start == request.time
+                && request.resource.data.device == codeAfter(request.resource.data.code).usedDevice)
+              // same phone restoring its code: keeps the original start date
+              || (codeDoc(request.resource.data.code).used == true
+                && codeDoc(request.resource.data.code).get('usedDevice', '') != ''
+                && request.resource.data.device == codeDoc(request.resource.data.code).usedDevice
+                && request.resource.data.start == codeDoc(request.resource.data.code).usedAt)
+            ));
+      allow delete: if isAdmin() || hasPerm('premium');
+    }
+
+    // Everything else is closed
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
