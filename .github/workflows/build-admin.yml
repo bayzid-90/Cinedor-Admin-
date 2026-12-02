@@ -14,9 +14,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # New repo: numbers start above the admin builds already on phones (admin-16).
+      # New repo: the first build is Cinedor Admin 1.0.34, then 35, 36…
       - name: Version number
-        run: echo "ADMIN_VERSION_CODE=$(( ${{ github.run_number }} + 100 ))" >> "$GITHUB_ENV"
+        run: echo "ADMIN_VERSION_CODE=$(( ${{ github.run_number }} + 33 ))" >> "$GITHUB_ENV"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
