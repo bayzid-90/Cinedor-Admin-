@@ -231,6 +231,81 @@ function downloadLinks(html, host) {
   return out;
 }
 
+// The title page's "Download [720p • 1.3 GB]" buttons keep their address coded (data-dl + data-ds +
+// data-dr). This is the same decoding the page's own script does.
+function decLink(b, s, r) {
+  try {
+    let x = parseInt(s, 16) >>> 0;
+    for (let i = 0; i < r; i++) x = (Math.imul(x, 1103515245) + 12345) >>> 0;
+    const raw = atob(b);
+    let o = "";
+    for (let j = 0; j < raw.length; j++) {
+      x = (Math.imul(x, 1103515245) + 12345) >>> 0;
+      o += String.fromCharCode(raw.charCodeAt(j) ^ ((x >>> 16) & 255));
+    }
+    return o;
+  } catch (e) { return ""; }
+}
+
+function downloadButtons(html) {
+  const out = [];
+  const re = /<a\b([^>]*\bdata-dl=[^>]*)>([\s\S]{0,2500}?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(html)) && out.length < 12) {
+    const at = (n) => (m[1].match(new RegExp("\\b" + n + "=[\"']([^\"']*)[\"']", "i")) || [])[1] || "";
+    const path = decLink(at("data-dl"), at("data-ds"), parseInt(at("data-dr") || "0", 10) || 0);
+    const text = decode(m[2].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+    if (path) out.push({ text, path });
+  }
+  return out;
+}
+
+const unesc = (u) => (u || "").replace(/&amp;/g, "&");
+
+// Every link of a page with its text and (when it has one) the site's own server tag.
+function anchorList(html) {
+  return [...html.matchAll(/<a\b([^>]*)>([\s\S]{0,800}?)<\/a>/gi)].map((x) => {
+    const attr = (n) => (x[1].match(new RegExp("\\b" + n + "=[\"']([^\"']*)[\"']", "i")) || [])[1] || "";
+    return {
+      href: unesc(attr("href")),
+      host: attr("data-host"),
+      text: decode(x[2].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim(),
+    };
+  });
+}
+
+// A movie's own download files (480p / 720p / 1080p / 4K / Best Quality), as direct MP4 addresses.
+// Each quality button leads to a file page; its "MP4 Download" entry leads to the video file itself.
+// (Series only have season packs there, so they are skipped: episodes use their player's links.)
+async function qualityStreams(path) {
+  const { html, host } = await fetchWorking(path);
+  const buttons = downloadButtons(html).filter(
+    (b) => /\b(2160|1440|1080|720|480|360)p\b|4K|best/i.test(b.text) && !/combined|pack|zip/i.test(b.text),
+  );
+  const got = await Promise.all(buttons.map(async (b) => {
+    try {
+      const u1 = b.path.startsWith("http") ? b.path : host + b.path;
+      const headers = { "User-Agent": UA, Referer: host + path };
+      const r1 = await fetch(u1, { headers });
+      const a1 = anchorList(await r1.text());
+      const entry = a1.find((a) => a.host === "mp4-entry") || a1.find((a) => /^\/file\//.test(a.href) && /MP4/i.test(a.text));
+      if (!entry) return null;
+      const r2 = await fetch(abs(entry.href, host), { headers: { ...headers, Referer: u1 } });
+      const t2 = await r2.text();
+      const a2 = anchorList(t2);
+      const direct = a2.find((a) => a.host === "mp4-fast" && /^https?:/.test(a.href))
+        || a2.find((a) => /^https?:\/\/[^\s"']+\.(?:mp4|mkv)(?:\?|$)/i.test(a.href) && !/guide/.test(a.href));
+      const url = direct ? direct.href : unesc((t2.match(/https?:\/\/[^"'\s<>\\]+\.(?:mp4|mkv)[^"'\s<>\\]*/i) || [])[0] || "");
+      if (!/^https?:\/\//.test(url) || /mlbd-1dm-guide/.test(url)) return null;
+      const q = (b.text.match(/(2160|1440|1080|720|480|360)p/i) || [])[1];
+      const size = (b.text.match(/([\d.]+\s*(?:GB|MB))/i) || [])[1] || "";
+      return { url, quality: q ? q + "p" : /4K/i.test(b.text) ? "2160p" : "Best", type: "mp4", size };
+    } catch (e) { return null; }
+  }));
+  const seen = new Set();
+  return got.filter((x) => x && !seen.has(x.url) && seen.add(x.url));
+}
+
 async function detail(path) {
   const { html, host } = await fetchWorking(path);
   const title = decode((html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)/i) || html.match(/<title>([^<]+)/i) || [])[1] || "")
@@ -295,6 +370,131 @@ export default {
     const url = new URL(request.url);
     try {
       if (url.pathname === "/health") return json({ ok: true });
+      if (url.pathname === "/debug" && url.searchParams.get("chain")) {
+        // Follows one quality button step by step (movie page -> file page -> server page ...) and
+        // reports each step, until a real video address (or a redirect to one) shows up.
+        const mp = url.searchParams.get("chain");
+        const idx = parseInt(url.searchParams.get("i") || "0", 10) || 0;
+        const hostRe = new RegExp(url.searchParams.get("host") || "MP4", "i");
+        const { html, host } = await fetchWorking(mp);
+        const buttons = downloadButtons(html);
+        const levels = [];
+        const jar = [];
+        let cur = buttons[idx] && buttons[idx].path;
+        let ref = host + mp;
+        for (let level = 1; cur && level <= 4; level++) {
+          const target = cur.startsWith("http") ? cur : host + cur;
+          const r = await fetch(target, {
+            headers: { "User-Agent": UA, Referer: ref, ...(jar.length ? { Cookie: jar.join("; ") } : {}) },
+            redirect: "manual",
+          });
+          const sc = r.headers.getSetCookie ? r.headers.getSetCookie() : [];
+          sc.forEach((c) => jar.push(c.split(";")[0]));
+          const t = await r.text();
+          const loc = r.headers.get("location") || "";
+          const videoUrls = [...new Set(t.match(/https?:\/\/[^"'\s<>\\]+\.(?:mp4|mkv|m3u8)[^"'\s<>\\]*/gi) || [])]
+            .filter((u) => !/mlbd-1dm-guide/.test(u)).slice(0, 6);
+          const attr = (a, n) => (a.match(new RegExp("\\b" + n + "=[\"']([^\"']*)[\"']", "i")) || [])[1] || "";
+          const anchors = [...t.matchAll(/<a\b([^>]*)>([\s\S]{0,600}?)<\/a>/gi)].map((x) => {
+            const dl = attr(x[1], "data-dl");
+            return {
+              href: attr(x[1], "href").slice(0, 160),
+              host: attr(x[1], "data-host"),
+              decoded: dl ? decLink(dl, attr(x[1], "data-ds"), parseInt(attr(x[1], "data-dr") || "0", 10) || 0).slice(0, 200) : "",
+              text: decode(x[2].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 70),
+            };
+          }).filter((a) => (a.href && a.href !== "#") || a.decoded)
+            .filter((a) => !/^(\/how2|https:\/\/t\.me|\/movie\/|\/mostwatch)/.test(a.href)).slice(0, 15);
+          levels.push({
+            level, url: target.slice(0, 130), status: r.status, location: loc.slice(0, 400), cookies: sc.length,
+            title: ((t.match(/<title>([^<]*)/i) || [])[1] || "").slice(0, 120), videoUrls, anchors,
+            hints: [...new Set(t.match(/(?:go2link|getlink|data-final|final_url|direct|\.php)[^\n;]{0,160}/gi) || [])].slice(0, 8),
+          });
+          if (loc || videoUrls.length) break;
+          const next = anchors.find((a) => a.decoded && hostRe.test(a.text))
+            || anchors.find((a) => /^\/file\//.test(a.href) && hostRe.test(a.text + " " + a.host))
+            || anchors.find((a) => a.decoded);
+          if (!next) break;
+          ref = target;
+          cur = next.decoded || next.href;
+        }
+        return json({ host, picked: buttons[idx] && buttons[idx].text, levels });
+      }
+      if (url.pathname === "/debug" && url.searchParams.get("files")) {
+        // Decodes the page's download buttons and shows what each button's own page contains.
+        const mp = url.searchParams.get("files");
+        const { html, host } = await fetchWorking(mp);
+        const buttons = downloadButtons(html);
+        const idx = parseInt(url.searchParams.get("i") || "0", 10) || 0;
+        const short = [];
+        for (const b of buttons.slice(0, 6)) {
+          const target = b.path.startsWith("http") ? b.path : host + b.path;
+          try {
+            const r = await fetch(target, { headers: { "User-Agent": UA, Referer: host + mp }, redirect: "manual" });
+            const t = await r.text();
+            short.push({
+              text: b.text, path: b.path.slice(0, 90), status: r.status, location: (r.headers.get("location") || "").slice(0, 200),
+              len: t.length, videoUrls: [...new Set(t.match(/https?:\/\/[^"'\s<>\\]+\.(?:mp4|mkv|m3u8)[^"'\s<>\\]*/gi) || [])].slice(0, 4),
+            });
+          } catch (e) { short.push({ text: b.text, error: String(e.message || e) }); }
+        }
+        const report = { host, count: buttons.length, short };
+        const b = buttons[idx];
+        if (b) {
+          const target = b.path.startsWith("http") ? b.path : host + b.path;
+          try {
+            const r = await fetch(target, { headers: { "User-Agent": UA, Referer: host + mp }, redirect: "manual" });
+            const t = await r.text();
+            report.detail = {
+              text: b.text, status: r.status, len: t.length,
+              dataAttrs: [...(t.match(/data-[a-z0-9-]+=["'][^"']{6,300}["']/gi) || [])].slice(0, 15),
+              anchors: [...t.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]{0,400}?)<\/a>/gi)]
+                .map((x) => ({ href: x[1].slice(0, 200), text: decode(x[2].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 60) }))
+                .filter((a) => !/^#/.test(a.href)).slice(0, 25),
+              scriptHints: [...new Set(t.match(/(?:go2link|fastcloud|grabfile|countdown|setTimeout|fetch\(|XMLHttpRequest|\/api\/|location\.href|window\.open|data-dl|atob)[^\n;]{0,220}/gi) || [])].slice(0, 20),
+              head: t.slice(0, 500),
+            };
+          } catch (e) { report.detail = { error: String(e.message || e) }; }
+        }
+        return json(report);
+      }
+      if (url.pathname === "/debug" && url.searchParams.get("grep")) {
+        // Shows the page text around a word / pattern (to read the site's own script code).
+        const { html } = await fetchWorking(url.searchParams.get("path") || "/");
+        const w = Math.min(5000, parseInt(url.searchParams.get("w") || "1500", 10) || 1500);
+        const re = new RegExp(url.searchParams.get("grep"), "gi");
+        const out = [];
+        let m;
+        while ((m = re.exec(html)) && out.length < 3) out.push(html.slice(Math.max(0, m.index - 300), m.index + w));
+        return json({ matches: out.length, out });
+      }
+      if (url.pathname === "/debug" && url.searchParams.get("dl")) {
+        // Shows how the page's "Download [720p • 1.3 GB]" buttons (data-d1 / data-ds) become real
+        // links: the page's own script code that reads them.
+        const { html, host } = await fetchWorking(url.searchParams.get("dl"));
+        const snip = (text, re, n = 2, w = 900) => {
+          const out = [];
+          const g = new RegExp(re.source, "gi");
+          let m;
+          while ((m = g.exec(text)) && out.length < n) out.push(text.slice(Math.max(0, m.index - w / 3), m.index + w));
+          return out;
+        };
+        const terms = ["data-d1", "dataset.d1", "data-ds", "dataset.ds", "data-dr", "dataset.dr", "mlbd-download-button-wrap"];
+        const page = {};
+        for (const t of terms) page[t] = snip(html, new RegExp(t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), 2);
+        const srcs = [...new Set([...html.matchAll(/<script[^>]+src=["']([^"']+)["']/gi)].map((m) => abs(m[1], host)))]
+          .filter((u) => /movielinkbd|^\//.test(u)).slice(0, 12);
+        const scripts = [];
+        for (const u of srcs) {
+          try {
+            const r = await fetch(u, { headers: { "User-Agent": UA, Referer: host + "/" } });
+            const t = await r.text();
+            const hits = snip(t, /data-d1|dataset\.d1|data-ds|dataset\.ds|decrypt|CryptoJS|atob\(/i, 3, 1100);
+            if (hits.length) scripts.push({ url: u, size: t.length, hits });
+          } catch (e) {}
+        }
+        return json({ host, page, scripts });
+      }
       if (url.pathname === "/debug" && url.searchParams.get("player")) {
         // Shows what the site's own video player page contains (where the video address is).
         const pPath = url.searchParams.get("player");
@@ -323,8 +523,21 @@ export default {
           .map((m) => ({ href: m[1], text: decode(m[2].replace(/<[^>]+>/g, " ")).slice(0, 60) }))
           .filter((l) => /watch|play|stream|download|embed|player|server|episode|ep[-_ ]?\d|season|link|drive|file/i.test(l.href + " " + l.text))
           .slice(0, 40);
+        // Every link whose text names a quality / size (the page's "Download [720p • 1.3 GB]" buttons),
+        // even when an icon sits inside the link. Shows the real address behind each button.
+        const qualityLinks = [...html.matchAll(/<a\b([^>]*)>([\s\S]{0,2500}?)<\/a>/gi)]
+          .map((m) => {
+            const href = (m[1].match(/href=["']([^"']*)["']/i) || [])[1] || "";
+            const text = decode(m[2].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+            return { href, text: text.slice(0, 80) };
+          })
+          .filter((l) => /\b(2160|1440|1080|720|480|360)p\b|4K|best quality|\b(GB|MB)\b|subtitle/i.test(l.text))
+          .slice(0, 20);
+        const at = html.search(/Download\s*\[\s*480p/i);
         return json({
           host,
+          qualityLinks,
+          aroundFirstDownload: at >= 0 ? html.slice(Math.max(0, at - 400), at + 700) : "",
           iframes: pick(/<iframe[^>]+>/gi, 10),
           videoUrls: pick(/https?:\/\/[^"'\s<>]+\.(?:mp4|m3u8|mkv)[^"'\s<>]*/gi),
           dataAttrs: pick(/data-(?:src|url|link|file|video|embed|iframe|server|id)=["'][^"']{4,200}["']/gi, 30),
@@ -368,6 +581,12 @@ export default {
         const { html, host } = await fetchWorking("/search?q=" + encodeURIComponent(q));
         const items = parseCards(html, host);
         return json({ items }, 200, items.length ? 600 : 0);
+      }
+      if (url.pathname === "/qualities") {
+        const path = url.searchParams.get("path") || "/";
+        if (!path.startsWith("/")) return json({ error: "Bad path" }, 400);
+        const streams = await qualityStreams(path);
+        return json({ streams }, 200, streams.length ? 300 : 0);
       }
       if (url.pathname === "/detail") {
         const path = url.searchParams.get("path") || "/";
