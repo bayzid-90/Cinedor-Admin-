@@ -247,11 +247,11 @@ function decLink(b, s, r) {
   } catch (e) { return ""; }
 }
 
-function downloadButtons(html) {
+function downloadButtons(html, max = 12) {
   const out = [];
   const re = /<a\b([^>]*\bdata-dl=[^>]*)>([\s\S]{0,2500}?)<\/a>/gi;
   let m;
-  while ((m = re.exec(html)) && out.length < 12) {
+  while ((m = re.exec(html)) && out.length < max) {
     const at = (n) => (m[1].match(new RegExp("\\b" + n + "=[\"']([^\"']*)[\"']", "i")) || [])[1] || "";
     const path = decLink(at("data-dl"), at("data-ds"), parseInt(at("data-dr") || "0", 10) || 0);
     const text = decode(m[2].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
@@ -274,34 +274,65 @@ function anchorList(html) {
   });
 }
 
-// A movie's own download files (480p / 720p / 1080p / 4K / Best Quality), as direct MP4 addresses.
-// Each quality button leads to a file page; its "MP4 Download" entry leads to the video file itself.
-// (Series only have season packs there, so they are skipped: episodes use their player's links.)
-async function qualityStreams(path) {
+// A series page lists its downloads episode by episode ("Episode 102" -> 720p / 1080p buttons), one
+// "ep-card" per episode. Returns [{season, episode, rs, re, buttons:[{text,path}]}].
+function episodeCards(html) {
+  const starts = [...html.matchAll(/<div\b[^>]*\bclass=["'][^"']*\bep-card\b[^"']*["'][^>]*>/gi)];
+  return starts.map((st, i) => {
+    const at = (n) => (st[0].match(new RegExp("\\b" + n + "=[\"']([^\"']*)[\"']", "i")) || [])[1] || "";
+    const end = i + 1 < starts.length ? starts[i + 1].index : st.index + 6000;
+    return {
+      season: parseInt(at("data-season-number"), 10) || 0,
+      episode: parseInt(at("data-episode-number"), 10) || 0,
+      rs: parseInt(at("data-range-start"), 10) || 0,
+      re: parseInt(at("data-range-end"), 10) || 0,
+      buttons: downloadButtons(html.slice(st.index, end), 8),
+    };
+  });
+}
+
+// One quality button -> its direct video file: button -> file page -> "MP4 Download" entry -> file.
+async function resolveButton(b, host, path) {
+  try {
+    const u1 = b.path.startsWith("http") ? b.path : host + b.path;
+    const headers = { "User-Agent": UA, Referer: host + path };
+    const r1 = await fetch(u1, { headers });
+    const a1 = anchorList(await r1.text());
+    const entry = a1.find((a) => a.host === "mp4-entry") || a1.find((a) => /^\/file\//.test(a.href) && /MP4/i.test(a.text));
+    if (!entry) return null;
+    const r2 = await fetch(abs(entry.href, host), { headers: { ...headers, Referer: u1 } });
+    const t2 = await r2.text();
+    const a2 = anchorList(t2);
+    const direct = a2.find((a) => a.host === "mp4-fast" && /^https?:/.test(a.href))
+      || a2.find((a) => /^https?:\/\/[^\s"']+\.(?:mp4|mkv)(?:\?|$)/i.test(a.href) && !/guide/.test(a.href));
+    const url = direct ? direct.href : unesc((t2.match(/https?:\/\/[^"'\s<>\\]+\.(?:mp4|mkv)[^"'\s<>\\]*/i) || [])[0] || "");
+    if (!/^https?:\/\//.test(url) || /mlbd-1dm-guide/.test(url)) return null;
+    const q = (b.text.match(/(2160|1440|1080|720|480|360)p/i) || [])[1];
+    const size = (b.text.match(/([\d.]+\s*(?:GB|MB))/i) || [])[1] || "";
+    return { url, quality: q ? q + "p" : /4K/i.test(b.text) ? "2160p" : "Best", type: "mp4", size };
+  } catch (e) { return null; }
+}
+
+// A title's own download files (480p / 720p / 1080p / 4K / Best Quality) as direct MP4 addresses.
+// Movie: its buttons. Series: pass the episode (and season) to get THAT episode's buttons.
+async function qualityStreams(path, ep = 0, season = 0) {
   const { html, host } = await fetchWorking(path);
-  const buttons = downloadButtons(html).filter(
-    (b) => /\b(2160|1440|1080|720|480|360)p\b|4K|best/i.test(b.text) && !/combined|pack|zip/i.test(b.text),
-  );
-  const got = await Promise.all(buttons.map(async (b) => {
-    try {
-      const u1 = b.path.startsWith("http") ? b.path : host + b.path;
-      const headers = { "User-Agent": UA, Referer: host + path };
-      const r1 = await fetch(u1, { headers });
-      const a1 = anchorList(await r1.text());
-      const entry = a1.find((a) => a.host === "mp4-entry") || a1.find((a) => /^\/file\//.test(a.href) && /MP4/i.test(a.text));
-      if (!entry) return null;
-      const r2 = await fetch(abs(entry.href, host), { headers: { ...headers, Referer: u1 } });
-      const t2 = await r2.text();
-      const a2 = anchorList(t2);
-      const direct = a2.find((a) => a.host === "mp4-fast" && /^https?:/.test(a.href))
-        || a2.find((a) => /^https?:\/\/[^\s"']+\.(?:mp4|mkv)(?:\?|$)/i.test(a.href) && !/guide/.test(a.href));
-      const url = direct ? direct.href : unesc((t2.match(/https?:\/\/[^"'\s<>\\]+\.(?:mp4|mkv)[^"'\s<>\\]*/i) || [])[0] || "");
-      if (!/^https?:\/\//.test(url) || /mlbd-1dm-guide/.test(url)) return null;
-      const q = (b.text.match(/(2160|1440|1080|720|480|360)p/i) || [])[1];
-      const size = (b.text.match(/([\d.]+\s*(?:GB|MB))/i) || [])[1] || "";
-      return { url, quality: q ? q + "p" : /4K/i.test(b.text) ? "2160p" : "Best", type: "mp4", size };
-    } catch (e) { return null; }
-  }));
+  const isQuality = (b) => /\b(2160|1440|1080|720|480|360)p\b|4K|best/i.test(b.text) && !/combined|pack|zip/i.test(b.text);
+  let buttons;
+  if (/\bep-card\b/.test(html)) {
+    if (ep <= 0) return [];
+    const cards = episodeCards(html);
+    let m = cards.filter((c) => c.episode === ep);
+    if (!m.length) m = cards.filter((c) => c.rs === c.re && c.rs === ep);
+    if (m.length > 1 && season > 0) {
+      const f = m.filter((c) => c.season === season);
+      if (f.length) m = f;
+    }
+    buttons = (m[0] ? m[0].buttons : []).filter(isQuality);
+  } else {
+    buttons = downloadButtons(html).filter(isQuality);
+  }
+  const got = await Promise.all(buttons.map((b) => resolveButton(b, host, path)));
   const seen = new Set();
   return got.filter((x) => x && !seen.has(x.url) && seen.add(x.url));
 }
@@ -585,7 +616,9 @@ export default {
       if (url.pathname === "/qualities") {
         const path = url.searchParams.get("path") || "/";
         if (!path.startsWith("/")) return json({ error: "Bad path" }, 400);
-        const streams = await qualityStreams(path);
+        const ep = parseInt(url.searchParams.get("ep") || "0", 10) || 0;
+        const season = parseInt(url.searchParams.get("season") || "0", 10) || 0;
+        const streams = await qualityStreams(path, ep, season);
         return json({ streams }, 200, streams.length ? 300 : 0);
       }
       if (url.pathname === "/detail") {
