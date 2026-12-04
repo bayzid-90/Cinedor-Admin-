@@ -1584,6 +1584,10 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                         }
                     }
                 }
+                // Every channel of the app's TV tab with its link and logo: edit or hide any of them.
+                SheetCard(Icons.Rounded.LiveTv, Color(0xFFF59E0B), "All TV channels", "See every channel with its link and logo. Edit a link or logo, rename, or hide it.") {
+                    TvChannelsEditor(root) { cs.changed() }
+                }
                 // Every app section: on = shown in the app, off = hidden on every phone.
                 val sections = cs.section("sections")
                 var secTick by remember { mutableIntStateOf(0) }

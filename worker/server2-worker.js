@@ -291,25 +291,67 @@ function episodeCards(html) {
   });
 }
 
-// One quality button -> its direct video file: button -> file page -> "MP4 Download" entry -> file.
+// The direct file address on a download page: the page's own server buttons (MP4 fast / instant cloud /
+// FSL turbo) or any video file address inside it.
+function directFrom(anchors, text) {
+  const ok = (a) => /^https?:\/\//.test(a.href) && !/mlbd-1dm-guide|\/\/t\.me|telegram/i.test(a.href);
+  for (const h of ["mp4-fast", "instant", "fsl-turbo", "fsl"]) {
+    const a = anchors.find((x) => x.host === h && ok(x));
+    if (a) return a.href;
+  }
+  const ext = anchors.find((a) => ok(a) && /\.(?:mp4|mkv)(?:\?|#|$)/i.test(a.href) && !/guide/.test(a.href));
+  if (ext) return ext.href;
+  const m = (text.match(/https?:\/\/[^"'\s<>\\]+\.(?:mp4|mkv)[^"'\s<>\\]*/i) || [])[0];
+  if (m && !/mlbd-1dm-guide/.test(m)) return unesc(m);
+  const f = (text.match(/https?:\/\/cdn\.fnckcdn\.com\/d\/[^"'\s<>\\]+/i) || [])[0];
+  return f ? unesc(f) : "";
+}
+
+async function getFilePage(u, headers, jar) {
+  const r = await fetch(u, { headers: { ...headers, ...(jar.length ? { Cookie: jar.join("; ") } : {}) } });
+  const sc = r.headers.getSetCookie ? r.headers.getSetCookie() : [];
+  sc.forEach((c) => jar.push(c.split(";")[0]));
+  return r.text();
+}
+
+// One quality button -> its direct video file. Download pages offer different servers (MP4 / one click /
+// FSL): each is tried in turn until one gives a real file address.
 async function resolveButton(b, host, path) {
   try {
     const u1 = b.path.startsWith("http") ? b.path : host + b.path;
+    const jar = [];
     const headers = { "User-Agent": UA, Referer: host + path };
-    const r1 = await fetch(u1, { headers });
-    const a1 = anchorList(await r1.text());
-    const entry = a1.find((a) => a.host === "mp4-entry") || a1.find((a) => /^\/file\//.test(a.href) && /MP4/i.test(a.text));
-    if (!entry) return null;
-    const r2 = await fetch(abs(entry.href, host), { headers: { ...headers, Referer: u1 } });
-    const t2 = await r2.text();
-    const a2 = anchorList(t2);
-    const direct = a2.find((a) => a.host === "mp4-fast" && /^https?:/.test(a.href))
-      || a2.find((a) => /^https?:\/\/[^\s"']+\.(?:mp4|mkv)(?:\?|$)/i.test(a.href) && !/guide/.test(a.href));
-    const url = direct ? direct.href : unesc((t2.match(/https?:\/\/[^"'\s<>\\]+\.(?:mp4|mkv)[^"'\s<>\\]*/i) || [])[0] || "");
+    const t1 = await getFilePage(u1, headers, jar);
+    const a1 = anchorList(t1);
+    let url = directFrom(a1, "");
+    if (!url) {
+      const tries = [
+        a1.find((a) => a.host === "mp4-entry") || a1.find((a) => /^\/file\//.test(a.href) && /MP4/i.test(a.text)),
+        a1.find((a) => a.host === "oneclick"),
+        a1.find((a) => a.host === "fsl"),
+      ].filter(Boolean);
+      for (const entry of tries) {
+        const u2 = abs(entry.href, host);
+        const t2 = await getFilePage(u2, { ...headers, Referer: u1 }, jar);
+        const a2 = anchorList(t2);
+        url = directFrom(a2, t2);
+        if (!url) {
+          // One more step when this page only leads on to another server page.
+          const nxt = a2.find((a) => /^\/file\//.test(a.href) && ["mp4-fast", "instant", "fsl", "fsl-turbo", "oneclick", "mp4-entry"].includes(a.host));
+          if (nxt) {
+            const t3 = await getFilePage(abs(nxt.href, host), { ...headers, Referer: u2 }, jar);
+            url = directFrom(anchorList(t3), t3);
+          }
+        }
+        if (url) break;
+      }
+    }
     if (!/^https?:\/\//.test(url) || /mlbd-1dm-guide/.test(url)) return null;
     const q = (b.text.match(/(2160|1440|1080|720|480|360)p/i) || [])[1];
     const size = (b.text.match(/([\d.]+\s*(?:GB|MB))/i) || [])[1] || "";
-    return { url, quality: q ? q + "p" : /4K/i.test(b.text) ? "2160p" : "Best", type: "mp4", size };
+    // "720p HEVC" and "720p" are different files: keep the tag so both are listed.
+    const variant = /HEVC|x265|10\s?-?bit/i.test(b.text) ? " HEVC" : "";
+    return { url, quality: (q ? q + "p" : /4K/i.test(b.text) ? "2160p" : "Best") + variant, type: "mp4", size };
   } catch (e) { return null; }
 }
 
@@ -319,16 +361,19 @@ async function qualityStreams(path, ep = 0, season = 0) {
   const { html, host } = await fetchWorking(path);
   const isQuality = (b) => /\b(2160|1440|1080|720|480|360)p\b|4K|best/i.test(b.text) && !/combined|pack|zip/i.test(b.text);
   let buttons;
-  if (/\bep-card\b/.test(html)) {
+  // A page is a series only when it really has episode cards (movie pages just mention ".ep-card" in a script).
+  const cards = episodeCards(html);
+  if (cards.length) {
     if (ep <= 0) return [];
-    const cards = episodeCards(html);
-    let m = cards.filter((c) => c.episode === ep);
-    if (!m.length) m = cards.filter((c) => c.rs === c.re && c.rs === ep);
+    // This episode's own card(s); a card that covers several episodes ("Episode 53-56") is one file for all
+    // of them, so it is not used for a single episode.
+    let m = cards.filter((c) => (c.episode === ep || c.rs === ep) && (!c.rs || !c.re || c.rs === c.re));
     if (m.length > 1 && season > 0) {
       const f = m.filter((c) => c.season === season);
       if (f.length) m = f;
     }
-    buttons = (m[0] ? m[0].buttons : []).filter(isQuality);
+    const seenPaths = new Set();
+    buttons = m.flatMap((c) => c.buttons).filter((b) => !seenPaths.has(b.path) && seenPaths.add(b.path)).filter(isQuality);
   } else {
     buttons = downloadButtons(html).filter(isQuality);
   }
@@ -436,8 +481,12 @@ export default {
             };
           }).filter((a) => (a.href && a.href !== "#") || a.decoded)
             .filter((a) => !/^(\/how2|https:\/\/t\.me|\/movie\/|\/mostwatch)/.test(a.href)).slice(0, 15);
+          const scripts = [...t.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((x) => x[1])
+            .filter((x) => x.length < 80000 && /href|location|fnckcdn|download|token|fetch|ajax/i.test(x)).join("\n").replace(/\s+/g, " ").slice(0, 3000);
+          const pageText = decode(t.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 500);
+          const forms = [...t.matchAll(/<(?:form|button|input)\b[^>]*>/gi)].map((x) => x[0].slice(0, 220)).slice(0, 8);
           levels.push({
-            level, url: target.slice(0, 130), status: r.status, location: loc.slice(0, 400), cookies: sc.length,
+            level, url: target.slice(0, 130), status: r.status, location: loc.slice(0, 400), cookies: sc.length, pageText, forms, scripts,
             title: ((t.match(/<title>([^<]*)/i) || [])[1] || "").slice(0, 120), videoUrls, anchors,
             hints: [...new Set(t.match(/(?:go2link|getlink|data-final|final_url|direct|\.php)[^\n;]{0,160}/gi) || [])].slice(0, 8),
           });
