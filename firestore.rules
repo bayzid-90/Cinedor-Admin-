@@ -111,6 +111,32 @@ service cloud.firestore {
       allow delete: if isAdmin() || hasPerm('premium');
     }
 
+    // Invite a friend: each phone has referrals/REF-xxxxxxxx (created by that phone). A friend raises
+    // `count` by exactly 1, once per phone (refUses/{device} is created in the same write), and
+    // never with their own code.
+    match /referrals/{code} {
+      allow get: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.count == 0
+        && code.matches('REF-[A-F0-9]{8}');
+      allow update: if request.auth != null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['count', 'lastDevice'])
+        && request.resource.data.count == resource.data.count + 1
+        && request.resource.data.lastDevice is string
+        && !exists(/databases/$(database)/documents/refUses/$(request.resource.data.lastDevice))
+        && existsAfter(/databases/$(database)/documents/refUses/$(request.resource.data.lastDevice));
+      allow list, delete: if isAdmin();
+    }
+    match /refUses/{device} {
+      allow create: if request.auth != null
+        && device.size() >= 16
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.code is string
+        && get(/databases/$(database)/documents/referrals/$(request.resource.data.code)).data.ownerDevice != device;
+      allow read, list, delete: if isAdmin();
+    }
+
     // Everything else is closed
     match /{document=**} {
       allow read, write: if false;

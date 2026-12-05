@@ -1415,6 +1415,16 @@ private val POPUPS = listOf(
         PField("buttonText", FType.TEXT, "Button text"), PField("buttonUrl", FType.TEXT, "Button link"),
         PField("showEveryHours", FType.NUMBER, "Show again every (hours)"), PField("id", FType.TEXT, "Popup ID (change to show again)")
     )),
+    PopupDef("premiumSystem", "Premium plans & quality lock", "Free = 720p max · Premium / invite = 1080p, 2K, 4K · pay plans", Icons.Rounded.WorkspacePremium, Color(0xFFFFB020), listOf(
+        PField("freeMaxQuality", FType.NUMBER, "Free users can watch up to (p) — 720"),
+        PField("referralDays", FType.NUMBER, "Days unlocked per invited friend — 3"),
+        PField("price1m", FType.TEXT, "1 month price (৳)"), PField("price3m", FType.TEXT, "3 months price (৳)"),
+        PField("price12m", FType.TEXT, "1 year price (৳)"),
+        PField("bkash", FType.TEXT, "bKash number"), PField("nagad", FType.TEXT, "Nagad number"),
+        PField("payInfo", FType.AREA, "Extra payment note (optional)"),
+        PField("contactUrl", FType.TEXT, "Link to send payment proof (WhatsApp / Telegram)"),
+        PField("shareUrl", FType.TEXT, "Link in the invite message")
+    )),
     PopupDef("community", "Join us popup", "Telegram & Facebook buttons", Icons.Rounded.Groups, Color(0xFF2AABEE), listOf(
         PField("title", FType.TEXT, "Title"), PField("message", FType.AREA, "Message"),
         PField("buttonText", FType.TEXT, "Telegram button text"), PField("buttonUrl", FType.TEXT, "Telegram link"),
