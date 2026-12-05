@@ -687,8 +687,11 @@ class CloudAdmin(private val auth: AdminAuth) {
 
 /** Titles straight from the Cinedor app's own catalog (same server the app uses). */
 object CinedorCatalog {
-    private const val BASE = "https://inepulse-edge.siamvai9474737.workers.dev"
-    private const val KEY = "cp_live_c77b19611c9dcbf67de5a574b40adce88822e62a"
+    /** Server 1 (Cinedor's own worker; needs no key). The earlier worker was suspended. */
+    private const val BASE = "https://serverofficial.cinedor.workers.dev"
+    private val HOSTS = listOf("https://h5-api.aoneroom.com", "https://moviebox01.com", "https://movie-box.co", "https://themoviebox.xyz")
+    private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    @Volatile private var bearer = ""
 
     private fun JSONObject.str(vararg keys: String): String {
         for (k in keys) {
@@ -755,14 +758,75 @@ object CinedorCatalog {
     }
 
     private fun get(path: String): List<PosterItem> = runCatching {
-        val r = http(BASE + path, headers = mapOf("x-api-key" to KEY, "Accept" to "application/json"))
+        val r = http(BASE + path, headers = mapOf("Accept" to "application/json"))
         if (r.code in 200..299) parse(r.body) else emptyList()
     }.getOrDefault(emptyList())
 
-    suspend fun trending(): List<PosterItem> = withContext(Dispatchers.IO) { get("/api/v1/trending?source=all") }
-    suspend fun latest(): List<PosterItem> = withContext(Dispatchers.IO) { get("/api/v1/updates-24h?source=all") }
+    private fun token(): String {
+        val ts = System.currentTimeMillis() / 1000L
+        val md5 = java.security.MessageDigest.getInstance("MD5").digest(ts.toString().reversed().toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return "$ts,$md5"
+    }
+
+    private fun direct(host: String, path: String, body: String? = null, withBearer: Boolean = false): HttpResult {
+        val c = (URL(host + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = if (body != null) "POST" else "GET"
+            connectTimeout = 8000; readTimeout = 12000
+            setRequestProperty("User-Agent", UA)
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Referer", "https://movie-box.co/")
+            setRequestProperty("X-Client-Info", """{"timezone":"Asia/Dhaka"}""")
+            setRequestProperty("X-Vip-Restrict", "0")
+            setRequestProperty("X-No-High-Risk-Restrict", "1")
+            setRequestProperty("X-Request-Lang", "en")
+            setRequestProperty("X-Forwarded-For", "103.106.238.10")
+            setRequestProperty("X-Real-IP", "103.106.238.10")
+            if (withBearer && bearer.isNotBlank()) setRequestProperty("Authorization", "Bearer $bearer")
+            else setRequestProperty("X-Client-Token", token())
+            if (body != null) { doOutput = true; setRequestProperty("Content-Type", "application/json") }
+        }
+        try {
+            if (body != null) c.outputStream.use { it.write(body.toByteArray()) }
+            val code = c.responseCode
+            if (path.contains("everyone-search")) {
+                val x = c.getHeaderField("x-user").orEmpty()
+                val tok = runCatching { JSONObject(x).optString("token") }.getOrDefault("")
+                    .ifBlank { c.headerFields["Set-Cookie"].orEmpty().firstNotNullOfOrNull { Regex("""(?:^|;\s*)token=([^;]+)""").find(it)?.groupValues?.get(1) }.orEmpty() }
+                if (tok.isNotBlank()) bearer = tok
+            }
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            return HttpResult(code, text)
+        } finally { c.disconnect() }
+    }
+
+    /** MovieBox straight from the phone, when Server 1's worker has nothing (its host can be rate-limited). */
+    private fun viaMovieBox(path: String, body: String? = null, withBearer: Boolean = false): List<PosterItem> {
+        for (h in HOSTS) {
+            val r = runCatching {
+                if (withBearer && bearer.isBlank()) direct(h, "/wefeed-h5api-bff/subject/everyone-search")
+                direct(h, path, body, withBearer)
+            }.getOrNull() ?: continue
+            if (r.code in 200..299) {
+                val l = parse(r.body)
+                if (l.isNotEmpty()) return l
+            }
+        }
+        return emptyList()
+    }
+
+    suspend fun trending(): List<PosterItem> = withContext(Dispatchers.IO) {
+        get("/api/v1/trending?source=all").ifEmpty { viaMovieBox("/wefeed-h5api-bff/subject/trending?page=1&perPage=28") }
+    }
+    suspend fun latest(): List<PosterItem> = withContext(Dispatchers.IO) {
+        get("/api/v1/updates-24h?source=all").ifEmpty { viaMovieBox("/wefeed-h5api-bff/subject/trending?page=1&perPage=28") }
+    }
     suspend fun search(q: String): List<PosterItem> = withContext(Dispatchers.IO) {
-        if (q.isBlank()) emptyList() else get("/api/v1/search?q=" + URLEncoder.encode(q, "UTF-8") + "&source=all")
+        if (q.isBlank()) emptyList()
+        else get("/api/v1/search?q=" + URLEncoder.encode(q, "UTF-8") + "&source=all").ifEmpty {
+            val payload = JSONObject().put("keyword", q).put("page", 1).put("perPage", 24).put("subjectType", 0).toString()
+            viaMovieBox("/wefeed-h5api-bff/subject/search", payload, withBearer = true)
+        }
     }
 }
 
