@@ -263,6 +263,23 @@ async function saveConfig(text, env) {
 // Needs a Workers AI binding named "AI" (Worker > Settings > Bindings > Add > Workers AI).
 // Any signed-in Cinedor app user (anonymous Firebase sign-in) may ask; no admin rights needed.
 const AI_MODELS = ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct-fast"];
+// Models that can look at a picture (a movie poster the user sends). Tried in this order.
+const VISION_MODELS = ["@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/google/gemma-3-12b-it", "@cf/meta/llama-3.2-11b-vision-instruct"];
+const VISION_NOTE = `
+
+The user's LAST message comes with a picture. It is either a movie / series / anime POSTER, or a SCENE
+(a screenshot or photo of a frame from a film, series, anime or cartoon).
+- Poster: read every word printed on it (title, tagline, names) and recognise the artwork and language.
+- Scene: work out which title it is from everything visible EXCEPT identifying real people by their faces:
+  the setting and location, sets, props, costumes, vehicles, creatures, VFX style, art or animation style,
+  colour grading, on-screen text, subtitles, logos, watermarks, the language of any writing, and what is
+  happening. Famous scenes, iconic props and animated characters can be named. Never name a real person
+  from how their face looks; if text on screen names the actor or character you may use that.
+Put the best match first, then close alternatives, and say in a few words why (for example "the red
+train and snow look like Snowpiercer"). If the scene is too generic to tell, say so honestly, give your
+best guesses, and ask for one more clue (language, year, genre, a line they remember).
+Answer in the same JSON format as always.`;
+
 const AI_SYSTEM = `You are "Cinedor Ai", the movie and TV finder inside the Cinedor streaming app.
 People write in Bangla, Banglish or English. They may:
  1. name a title, actor or series ("gopal bhar cartoon", "new hindi action"),
@@ -306,6 +323,39 @@ async function askCinedorAi(body, rawEnv) {
     .filter((m) => m.content.trim());
   if (!history.length) throw new Error("Empty message");
   let lastErr = null;
+  const image = typeof body.image === "string" && body.image.startsWith("data:image/") && body.image.length < 6_000_000 ? body.image : "";
+  if (image) {
+    // Poster photo: the last user message gets the picture attached.
+    const last = history.length - 1;
+    const text = history[last].content;
+    for (const model of VISION_MODELS) {
+      try {
+        const msgs = history.slice(0, last).concat([{
+          role: "user",
+          content: [
+            { type: "text", text: text + " (Which movie / series is this picture from? It may be a poster or a scene. Answer in the JSON format.)" },
+            { type: "image_url", image_url: { url: image } },
+          ],
+        }]);
+        const out = await rawEnv.AI.run(model, {
+          messages: [{ role: "system", content: AI_SYSTEM + VISION_NOTE }, ...msgs],
+          max_tokens: 700,
+          temperature: 0.2,
+        });
+        const t = typeof out === "string" ? out : (out && (out.response ?? out.result?.response ?? out.choices?.[0]?.message?.content)) || "";
+        const parsed = (typeof t === "object" && t) ? t : parseAiJson(t);
+        if (parsed && (parsed.reply || parsed.titles)) {
+          return {
+            reply: String(parsed.reply || "").slice(0, 700),
+            titles: (Array.isArray(parsed.titles) ? parsed.titles : []).map(String).filter(Boolean).slice(0, 6),
+            keywords: (Array.isArray(parsed.keywords) ? parsed.keywords : []).map(String).filter(Boolean).slice(0, 3),
+          };
+        }
+        if (typeof t === "string" && t.trim()) return { reply: t.trim().slice(0, 700), titles: [], keywords: [] };
+      } catch (e) { lastErr = e; }
+    }
+    throw new Error("Poster reading is not available right now" + (lastErr ? " (" + String(lastErr.message || lastErr).slice(0, 120) + ")" : ""));
+  }
   for (const model of AI_MODELS) {
     try {
       const out = await rawEnv.AI.run(model, {
