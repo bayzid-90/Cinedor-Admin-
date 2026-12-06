@@ -14,6 +14,8 @@ import java.net.URLEncoder
 
 const val ADMIN_UID = "xCbK5jp6PNf8UvTIE4mZYYLhpBj2"
 const val DEFAULT_FIREBASE_KEY = "AIzaSyCddEpMsakf5vHeLlHuJLMPUCC50uTYOpY"
+/** Cinedor notification / settings worker (Cloudflare). Used when nothing is set in System › Advanced. */
+const val DEFAULT_WORKER = "https://fragrant-dust-19c9.khanbhai19u.workers.dev"
 
 class AdminException(message: String) : Exception(message)
 
@@ -54,7 +56,7 @@ class AdminStore(context: Context) {
         get() = prefs.getString("email", "").orEmpty()
         set(v) = prefs.edit().putString("email", v).apply()
     var workerUrl: String
-        get() = prefs.getString("worker", "").orEmpty().trimEnd('/')
+        get() = prefs.getString("worker", "").orEmpty().trimEnd('/').ifBlank { DEFAULT_WORKER }
         set(v) = prefs.edit().putString("worker", v.trim().trimEnd('/')).apply()
     var apiKey: String
         get() = prefs.getString("apikey", "").orEmpty().ifBlank { DEFAULT_FIREBASE_KEY }

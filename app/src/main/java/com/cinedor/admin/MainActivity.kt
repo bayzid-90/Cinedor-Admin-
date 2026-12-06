@@ -1161,6 +1161,26 @@ private fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, c
                 Chip("Update", icon = Icons.Rounded.RocketLaunch) { title = "Cinedor update"; body = "A new version is ready. Open the app to update." }
                 Chip("Live", icon = Icons.Rounded.SportsSoccer) { title = "Live now"; body = "The match has started. Watch live on Cinedor." }
             }
+            Spacer(Modifier.height(10.dp))
+            var tplLang by remember { mutableStateOf("bn") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Ready messages", color = AdminColors.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Chip("বাংলা", selected = tplLang == "bn") { tplLang = "bn" }
+                Chip("English", selected = tplLang == "en") { tplLang = "en" }
+                Chip("Both", selected = tplLang == "both") { tplLang = "both" }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NOTIF_TEMPLATES.forEach { t ->
+                    Chip(t.label) {
+                        when (tplLang) {
+                            "en" -> { title = t.enTitle; body = t.enBody }
+                            "both" -> { title = t.bnTitle; body = t.bnBody + "\n" + t.enBody }
+                            else -> { title = t.bnTitle; body = t.bnBody }
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(6.dp))
             AdminField("Title", title, { title = it.take(80) })
             AdminField("Message", body, { body = it.take(300) }, singleLine = false)
@@ -1397,6 +1417,46 @@ private fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, c
     }
 }
 
+/** Ready-made notification messages in Bangla and English. */
+data class NotifTemplate(val label: String, val enTitle: String, val enBody: String, val bnTitle: String, val bnBody: String)
+
+val NOTIF_TEMPLATES = listOf(
+    NotifTemplate("Share app", "Share Cinedor with your friends 🎬", "Love Cinedor? Tell your friends and family. It's free!",
+        "বন্ধুদের Cinedor শেয়ার করুন 🎬", "Cinedor ভালো লাগলে বন্ধু ও পরিবারকে জানান। একদম ফ্রি!"),
+    NotifTemplate("Invite 3 days", "Invite a friend, get 3 days free 🎁", "Share your invite code. You both unlock Full HD & 4K for 3 days. Open Me › Go Premium.",
+        "বন্ধুকে ইনভাইট করুন, ৩ দিন ফ্রি 🎁", "আপনার কোড শেয়ার করুন। দুজনেই ৩ দিন Full HD ও 4K পাবেন। Me › Go Premium খুলুন।"),
+    NotifTemplate("Premium offer", "Go Premium 👑", "1080p, 2K & 4K quality, no ads. Plans start at just ৳25.",
+        "Premium নিন 👑", "1080p, 2K ও 4K কোয়ালিটি, কোনো বিজ্ঞাপন নেই। মাত্র ২৫ টাকা থেকে শুরু।"),
+    NotifTemplate("New movies", "New movies just added 🍿", "Fresh movies are waiting for you. Tap to watch now.",
+        "নতুন মুভি যোগ হয়েছে 🍿", "একদম নতুন মুভি এসেছে। এখনই দেখতে চাপ দিন।"),
+    NotifTemplate("New episode", "New episode is here 📺", "The latest episode just dropped. Don't miss it!",
+        "নতুন পর্ব এসে গেছে 📺", "লেটেস্ট পর্ব এইমাত্র এসেছে। মিস করবেন না!"),
+    NotifTemplate("K-Drama", "New K-Drama on Cinedor 💖", "Your next favourite K-Drama is ready to watch.",
+        "Cinedor-এ নতুন K-Drama 💖", "আপনার পরের প্রিয় K-Drama দেখার জন্য রেডি।"),
+    NotifTemplate("Anime", "New anime added ✨", "Fresh anime episodes are live now.",
+        "নতুন অ্যানিমে যোগ হয়েছে ✨", "নতুন অ্যানিমে পর্ব এখন লাইভ।"),
+    NotifTemplate("Live TV", "Live TV is on 📡", "Watch your favourite channels and live matches for free.",
+        "লাইভ টিভি চলছে 📡", "প্রিয় চ্যানেল আর লাইভ খেলা ফ্রিতে দেখুন।"),
+    NotifTemplate("Weekend", "Weekend plan? 🍿", "Grab some snacks and binge your favourite series on Cinedor.",
+        "ছুটির দিনের প্ল্যান? 🍿", "নাস্তা নিয়ে বসুন আর Cinedor-এ প্রিয় সিরিজ দেখে ফেলুন।"),
+    NotifTemplate("Good night", "Movie night 🌙", "Pick a movie and relax tonight.",
+        "মুভি নাইট 🌙", "একটা মুভি বেছে নিন আর আজ রাতে রিলাক্স করুন।"),
+    NotifTemplate("Miss you", "We miss you 💛", "New titles are waiting. Come back and watch!",
+        "আপনাকে মিস করছি 💛", "নতুন টাইটেল অপেক্ষা করছে। ফিরে এসে দেখুন!"),
+    NotifTemplate("Update", "Cinedor update ready 🚀", "A new version is out with new features. Open the app to update.",
+        "Cinedor আপডেট এসেছে 🚀", "নতুন ফিচার সহ নতুন ভার্সন এসেছে। আপডেট করতে অ্যাপ খুলুন।"),
+    NotifTemplate("Download", "Watch offline ⬇️", "Download movies and episodes and watch without internet.",
+        "অফলাইনে দেখুন ⬇️", "মুভি আর এপিসোড ডাউনলোড করে ইন্টারনেট ছাড়াই দেখুন।"),
+    NotifTemplate("Cinedor AI", "Ask Cinedor AI ✨", "Not sure what to watch? Ask Cinedor AI for a suggestion.",
+        "Cinedor AI-কে জিজ্ঞেস করুন ✨", "কী দেখবেন বুঝতে পারছেন না? Cinedor AI-এর কাছে সাজেশন নিন।"),
+    NotifTemplate("Feedback", "Tell us what you think 💬", "Found a problem or have an idea? Me › Feedback. We reply there.",
+        "আপনার মতামত জানান 💬", "সমস্যা বা আইডিয়া আছে? Me › Feedback-এ লিখুন। আমরা সেখানেই উত্তর দিই।"),
+    NotifTemplate("Support", "Support Cinedor ❤️", "Cinedor is free. A small donation keeps the servers running.",
+        "Cinedor-কে সাপোর্ট করুন ❤️", "Cinedor ফ্রি। ছোট একটি ডোনেশনে সার্ভার চালু থাকে।"),
+    NotifTemplate("Eid / festival", "Happy holidays! 🌙", "Wishing you joy from the Cinedor family. Enjoy special titles today.",
+        "শুভেচ্ছা! 🌙", "Cinedor পরিবারের পক্ষ থেকে শুভেচ্ছা। আজ উপভোগ করুন বিশেষ টাইটেল।")
+)
+
 // =============================================================== popups
 
 private enum class FType { SWITCH, TEXT, AREA, NUMBER, LIST }
@@ -1404,6 +1464,16 @@ private data class PField(val key: String, val type: FType, val label: String, v
 private data class PopupDef(val key: String, val title: String, val desc: String, val icon: ImageVector, val tint: Color, val fields: List<PField>)
 
 private val POPUPS = listOf(
+    PopupDef("premiumSystem", "Premium plans & quality lock", "Free = 720p max · Premium / invite = 1080p, 2K, 4K · pay plans", Icons.Rounded.WorkspacePremium, Color(0xFFFFB020), listOf(
+        PField("freeMaxQuality", FType.NUMBER, "Free users can watch up to (p) — 720"),
+        PField("referralDays", FType.NUMBER, "Days unlocked per invited friend — 3"),
+        PField("price1m", FType.TEXT, "1 month price (৳)"), PField("price3m", FType.TEXT, "3 months price (৳)"),
+        PField("price12m", FType.TEXT, "1 year price (৳)"),
+        PField("bkash", FType.TEXT, "bKash number"), PField("nagad", FType.TEXT, "Nagad number"),
+        PField("payInfo", FType.AREA, "Extra payment note (optional)"),
+        PField("contactUrl", FType.TEXT, "Link to send payment proof (WhatsApp / Telegram)"),
+        PField("shareUrl", FType.TEXT, "Link in the invite message")
+    )),
     PopupDef("spotlight", "Featured title popup", "Movie popup with poster & Watch now", Icons.Rounded.Star, Color(0xFFFF4D5A), listOf(
         PField("title", FType.TEXT, "Title"), PField("message", FType.AREA, "Message"),
         PField("image", FType.TEXT, "Picture link"), PField("buttonText", FType.TEXT, "Button text"),
@@ -1414,16 +1484,6 @@ private val POPUPS = listOf(
         PField("perks", FType.LIST, "Perks (comma separated)"), PField("price", FType.TEXT, "Price"),
         PField("buttonText", FType.TEXT, "Button text"), PField("buttonUrl", FType.TEXT, "Button link"),
         PField("showEveryHours", FType.NUMBER, "Show again every (hours)"), PField("id", FType.TEXT, "Popup ID (change to show again)")
-    )),
-    PopupDef("premiumSystem", "Premium plans & quality lock", "Free = 720p max · Premium / invite = 1080p, 2K, 4K · pay plans", Icons.Rounded.WorkspacePremium, Color(0xFFFFB020), listOf(
-        PField("freeMaxQuality", FType.NUMBER, "Free users can watch up to (p) — 720"),
-        PField("referralDays", FType.NUMBER, "Days unlocked per invited friend — 3"),
-        PField("price1m", FType.TEXT, "1 month price (৳)"), PField("price3m", FType.TEXT, "3 months price (৳)"),
-        PField("price12m", FType.TEXT, "1 year price (৳)"),
-        PField("bkash", FType.TEXT, "bKash number"), PField("nagad", FType.TEXT, "Nagad number"),
-        PField("payInfo", FType.AREA, "Extra payment note (optional)"),
-        PField("contactUrl", FType.TEXT, "Link to send payment proof (WhatsApp / Telegram)"),
-        PField("shareUrl", FType.TEXT, "Link in the invite message")
     )),
     PopupDef("community", "Join us popup", "Telegram & Facebook buttons", Icons.Rounded.Groups, Color(0xFF2AABEE), listOf(
         PField("title", FType.TEXT, "Title"), PField("message", FType.AREA, "Message"),
@@ -1451,7 +1511,7 @@ private val POPUPS = listOf(
 private fun PopupsScreen(cs: ConfigState, store: AdminStore, team: TeamAdmin) {
     var open by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(bottom = 100.dp)) {
-        SectionTitle("Popups & features", if (cs.ref == "new") "First time: tap one, turn it on, then Publish" else "Tap one to edit, then Publish")
+        SectionTitle("Premium · Popups · Ads", if (cs.ref == "new") "First time: tap one, turn it on, then Publish" else "Premium plans are first · tap one to edit, then Publish")
         when {
             cs.config == null && cs.loading -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = AdminColors.Red, strokeWidth = 2.dp)
@@ -1461,18 +1521,22 @@ private fun PopupsScreen(cs: ConfigState, store: AdminStore, team: TeamAdmin) {
                 Text(cs.error, color = AdminColors.Muted, fontSize = 13.sp)
             }
             else -> androidx.compose.runtime.key(cs.tick) {
-                if (store.can("ads")) AdsEditor(cs.section("ads")) { cs.changed() }
-                if (store.can("premium")) PremiumCodesSection(team)
-                if (store.can("popups")) POPUPS.forEach { def ->
+                @Composable
+                fun PopupCard(def: PopupDef) {
                     val obj = cs.section(def.key)
-                    var enabled by remember { mutableStateOf(obj.optBoolean("enabled", def.key == "audioDubs")) }
+                    var enabled by remember { mutableStateOf(obj.optBoolean("enabled", def.key == "audioDubs" || def.key == "premiumSystem")) }
                     SheetCard(def.icon, def.tint, def.title, def.desc, trailing = { StatusChip(enabled) }) {
-                        ToggleRow(if (enabled) "Showing to users" else "Hidden", null, enabled) {
+                        ToggleRow(if (enabled) "ON — showing to users" else "OFF — hidden", null, enabled) {
                             enabled = it; obj.put("enabled", it); cs.changed()
                         }
                         def.fields.forEach { f -> PopupField(obj, f) { cs.changed() } }
                     }
                 }
+                // Premium plans first, so it is easy to find.
+                if (store.can("popups") || store.can("premium")) POPUPS.filter { it.key == "premiumSystem" }.forEach { PopupCard(it) }
+                if (store.can("premium")) PremiumCodesSection(team)
+                if (store.can("ads")) AdsEditor(cs.section("ads")) { cs.changed() }
+                if (store.can("popups")) POPUPS.filter { it.key != "premiumSystem" }.forEach { PopupCard(it) }
             }
         }
     }
