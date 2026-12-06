@@ -5,6 +5,12 @@ on:
     branches: [main]
     paths-ignore: ["worker/**", "README.md"]
   workflow_dispatch:
+    inputs:
+      audience:
+        description: "test = only for the owner (no update popup); public = everyone gets the update popup"
+        type: choice
+        options: [test, public]
+        default: test
 
 jobs:
   build:
@@ -50,5 +56,8 @@ jobs:
           name: Cinedor Admin 1.0.${{ env.ADMIN_VERSION_CODE }}
           body_path: RELEASE_NOTES.md
           target_commitish: ${{ github.sha }}
-          make_latest: "true"
+          # Test builds (every push) are pre-releases, so the admin app never shows an update
+          # popup for them. Run the workflow by hand with audience = public to push an update.
+          prerelease: ${{ github.event.inputs.audience != 'public' }}
+          make_latest: ${{ github.event.inputs.audience == 'public' }}
           files: CinedorAdmin.apk

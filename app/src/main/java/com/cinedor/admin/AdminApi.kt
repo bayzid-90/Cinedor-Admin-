@@ -517,15 +517,32 @@ object DownloadCounter {
         return if (start >= 0 && lastDay != null) (phoneTotal - start).coerceAtLeast(0) else null
     }
 
+    /** Last numbers that loaded (GitHub's free limit sometimes refuses), shown instead of dashes. */
+    fun cached(context: android.content.Context): DownloadStats? {
+        val p = context.getSharedPreferences("cinedor_admin_dl", android.content.Context.MODE_PRIVATE)
+        if (!p.contains("last_count")) return null
+        return DownloadStats(p.getInt("last_count", 0), p.getInt("last_tv", 0), null)
+    }
+
     suspend fun stats(context: android.content.Context): DownloadStats? {
-        val (phone, tv) = totals() ?: return null
+        val (phone, tv) = totals() ?: return cached(context)
+        context.getSharedPreferences("cinedor_admin_dl", android.content.Context.MODE_PRIVATE).edit().putInt("last_tv", tv).apply()
         return DownloadStats(phone, tv, record(context, phone))
     }
 }
 
 object CinedorReleases {
-    suspend fun latest(): ReleaseInfo? = withContext(Dispatchers.IO) {
-        runCatching {
+    private fun prefs(c: android.content.Context) = c.getSharedPreferences("cinedor_admin_rel", android.content.Context.MODE_PRIVATE)
+
+    /** The last release info that loaded, so the dashboard never shows dashes while GitHub is slow. */
+    fun cached(c: android.content.Context): ReleaseInfo? {
+        val p = prefs(c)
+        val name = p.getString("name", null) ?: return null
+        return ReleaseInfo(name, p.getString("tag", "").orEmpty(), p.getInt("dl", 0), p.getString("at", "").orEmpty())
+    }
+
+    suspend fun latest(context: android.content.Context? = null): ReleaseInfo? = withContext(Dispatchers.IO) {
+        val fresh = runCatching {
             val r = http(
                 "https://api.github.com/repos/${ConfigRepo.REPO}/releases/latest",
                 headers = mapOf("Accept" to "application/vnd.github+json", "User-Agent" to "Cinedor-Admin")
@@ -537,6 +554,47 @@ object CinedorReleases {
             if (assets != null) for (i in 0 until assets.length()) dl += assets.optJSONObject(i)?.optInt("download_count") ?: 0
             ReleaseInfo(j.optString("name"), j.optString("tag_name"), dl, j.optString("published_at").take(10))
         }.getOrNull()
+        if (fresh != null && context != null) {
+            prefs(context).edit().putString("name", fresh.name).putString("tag", fresh.tag).putInt("dl", fresh.downloads).putString("at", fresh.publishedAt).apply()
+        }
+        fresh ?: context?.let { cached(it) }
+    }
+}
+
+/**
+ * Build numbers of TEST builds (GitHub pre-releases). They are only for the owner's own phone, so
+ * the "App versions" chart leaves them out and shows real public versions only.
+ */
+object TestBuilds {
+    private fun prefs(c: android.content.Context) = c.getSharedPreferences("cinedor_admin_rel", android.content.Context.MODE_PRIVATE)
+
+    fun cached(c: android.content.Context): Set<Int> =
+        prefs(c).getString("test_codes", "").orEmpty().split(',').mapNotNull { it.toIntOrNull() }.toSet()
+
+    suspend fun refresh(c: android.content.Context): Set<Int> = withContext(Dispatchers.IO) {
+        val found = runCatching {
+            val out = HashSet<Int>()
+            for (page in 1..3) {
+                val r = http(
+                    "https://api.github.com/repos/${ConfigRepo.REPO}/releases?per_page=100&page=$page",
+                    headers = mapOf("Accept" to "application/vnd.github+json", "User-Agent" to "Cinedor-Admin")
+                )
+                if (r.code !in 200..299) return@runCatching null
+                val arr = JSONArray(r.body)
+                for (i in 0 until arr.length()) {
+                    val rel = arr.optJSONObject(i) ?: continue
+                    val tag = rel.optString("tag_name")
+                    if (tag.startsWith("tv") || !rel.optBoolean("prerelease")) continue
+                    Regex("(\\d+)").findAll(tag).lastOrNull()?.value?.toIntOrNull()?.let { out.add(it) }
+                }
+                if (arr.length() < 100) break
+            }
+            out
+        }.getOrNull()
+        if (found != null) {
+            prefs(c).edit().putString("test_codes", found.joinToString(",")).apply()
+            found
+        } else cached(c)
     }
 }
 

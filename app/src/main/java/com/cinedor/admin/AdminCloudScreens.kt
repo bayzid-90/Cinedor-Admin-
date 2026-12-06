@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.RemoveCircle
@@ -268,6 +269,18 @@ fun FeedbackScreen(cloud: CloudAdmin, store: AdminStore, api: WorkerApi) {
                             }
                             Box(
                                 Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).border(1.dp, AdminColors.Line, RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                                            "Cinedor " + f.category.ifBlank { "feedback" },
+                                            f.category + "\n" + f.device + " · v" + f.appVersion + " · " + f.createdAt.take(10) + "\n\n" + f.message
+                                        ))
+                                        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) { Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", tint = AdminColors.Muted) }
+                            Box(
+                                Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).border(1.dp, AdminColors.Line, RoundedCornerShape(16.dp))
                                     .clickable { deleting = f },
                                 contentAlignment = Alignment.Center
                             ) { Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = AdminColors.Muted) }
@@ -346,8 +359,19 @@ private fun buildOf(v: String): Int = Regex("(\\d+)\\s*$").find(v.trim())?.group
  * version against all older ones, then every version with its share.
  */
 @Composable
-private fun AppVersionsCard(active: List<DeviceInfo>) {
+private fun AppVersionsCard(allActive: List<DeviceInfo>) {
     SectionTitle("App versions", "Phones that opened Cinedor in the last 7 days")
+    // Test builds (pre-releases) are only for the owner's phone: hidden by default, "All versions" shows every one.
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var testCodes by remember { mutableStateOf(TestBuilds.cached(ctx)) }
+    var showAll by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { testCodes = TestBuilds.refresh(ctx) }
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip("Public versions", selected = !showAll) { showAll = false }
+        Chip("All versions · incl. test", selected = showAll) { showAll = true }
+    }
+    Spacer(Modifier.height(6.dp))
+    val active = if (showAll) allActive else allActive.filter { buildOf(it.appVersion) !in testCodes }
     if (active.isEmpty()) {
         GlassCard(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
             Text("No phones this week yet", color = AdminColors.Muted)

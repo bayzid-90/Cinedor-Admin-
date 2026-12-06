@@ -638,13 +638,14 @@ private fun SlideUp(visible: Boolean, modifier: Modifier = Modifier, content: @C
 
 @Composable
 private fun DashboardScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, cloud: CloudAdmin, onGo: (AdminTab) -> Unit) {
-    var release by remember { mutableStateOf<ReleaseInfo?>(null) }
-    var dl by remember { mutableStateOf<DownloadStats?>(null) }
-    var workerOnline by remember { mutableStateOf<Boolean?>(null) }
     val dashContext = LocalContext.current
+    // The last numbers that loaded show at once, then refresh (no more dashes when GitHub is slow).
+    var release by remember { mutableStateOf<ReleaseInfo?>(CinedorReleases.cached(dashContext)) }
+    var dl by remember { mutableStateOf<DownloadStats?>(DownloadCounter.cached(dashContext)) }
+    var workerOnline by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(Unit) {
-        release = CinedorReleases.latest()
-        dl = DownloadCounter.stats(dashContext)
+        release = CinedorReleases.latest(dashContext) ?: release
+        dl = DownloadCounter.stats(dashContext) ?: dl
         workerOnline = if (store.workerUrl.isBlank()) null else api.health()
     }
     val history = remember { runCatching { JSONArray(store.historyJson()) }.getOrDefault(JSONArray()) }
