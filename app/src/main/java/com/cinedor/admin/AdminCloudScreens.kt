@@ -365,13 +365,18 @@ private fun AppVersionsCard(allActive: List<DeviceInfo>) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var testCodes by remember { mutableStateOf(TestBuilds.cached(ctx)) }
     var showAll by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { testCodes = TestBuilds.refresh(ctx) }
+    fun codeOf(tag: String?) = Regex("(\\d+)").findAll(tag.orEmpty()).lastOrNull()?.value?.toIntOrNull() ?: 0
+    var publicCode by remember { mutableStateOf(codeOf(CinedorReleases.cached(ctx)?.tag)) }
+    LaunchedEffect(Unit) {
+        testCodes = TestBuilds.refresh(ctx)
+        CinedorReleases.latest(ctx)?.let { publicCode = codeOf(it.tag) }
+    }
     Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Chip("Public versions", selected = !showAll) { showAll = false }
         Chip("All versions · incl. test", selected = showAll) { showAll = true }
     }
     Spacer(Modifier.height(6.dp))
-    val active = if (showAll) allActive else allActive.filter { buildOf(it.appVersion) !in testCodes }
+    val active = if (showAll) allActive else allActive.filter { val b = buildOf(it.appVersion); b !in testCodes && (publicCode <= 0 || b <= publicCode) }
     if (active.isEmpty()) {
         GlassCard(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
             Text("No phones this week yet", color = AdminColors.Muted)
