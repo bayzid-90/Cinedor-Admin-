@@ -1603,16 +1603,16 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                 // Server 2: link of the extra content worker (worker/server2-worker.js)
                 var s2 by remember { mutableStateOf(root.optString("server2Url", "")) }
                 SectionTitle("Content")
-                // Server 1: the Cinedor API on Vercel (cinedor-api folder). Tried before the Cloudflare worker.
+                // Server 1: the Cinedor API on PHP hosting (cinedor-api-php folder). Tried before the Cloudflare worker.
                 var s1 by remember { mutableStateOf(root.optString("server1Url", "")) }
                 var s1Key by remember { mutableStateOf(root.optString("server1Key", "")) }
-                SheetCard(Icons.Rounded.Dns, Color(0xFF60A5FA), "Server 1 (Cinedor API)", "Your Vercel link, e.g. https://cinedor-api.vercel.app. Empty = the old Cloudflare worker only") {
-                    AdminField("https://cinedor-api.vercel.app", s1, {
+                SheetCard(Icons.Rounded.Dns, Color(0xFF60A5FA), "Server 1 (Cinedor API)", "Your Cinedor API link (PHP hosting), e.g. https://api.yoursite.com. Empty = the old Cloudflare worker only") {
+                    AdminField("https://api.yoursite.com", s1, {
                         s1 = it.trim()
                         root.put("server1Url", s1)
                         cs.changed()
                     })
-                    AdminField("API key (only if you set keys in Vercel)", s1Key, {
+                    AdminField("API key (only if you set keys in config.php)", s1Key, {
                         s1Key = it.trim()
                         root.put("server1Key", s1Key)
                         cs.changed()
