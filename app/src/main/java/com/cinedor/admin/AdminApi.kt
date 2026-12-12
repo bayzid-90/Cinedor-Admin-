@@ -829,19 +829,23 @@ object CinedorCatalog {
         return "$ts,$md5"
     }
 
-    private fun direct(host: String, path: String, body: String? = null, withBearer: Boolean = false): HttpResult {
+    private fun direct(host: String, path: String, body: String? = null, withBearer: Boolean = false, withAddress: Boolean = false): HttpResult {
         val c = (URL(host + path).openConnection() as HttpURLConnection).apply {
             requestMethod = if (body != null) "POST" else "GET"
             connectTimeout = 8000; readTimeout = 12000
             setRequestProperty("User-Agent", UA)
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Referer", "https://movie-box.co/")
+            setRequestProperty("Origin", "https://movie-box.co")
             setRequestProperty("X-Client-Info", """{"timezone":"Asia/Dhaka"}""")
             setRequestProperty("X-Vip-Restrict", "0")
             setRequestProperty("X-No-High-Risk-Restrict", "1")
             setRequestProperty("X-Request-Lang", "en")
-            setRequestProperty("X-Forwarded-For", "103.106.238.10")
-            setRequestProperty("X-Real-IP", "103.106.238.10")
+            // The old address header only on the second try: some networks get nothing without it.
+            if (withAddress) {
+                setRequestProperty("X-Forwarded-For", "103.106.238.10")
+                setRequestProperty("X-Real-IP", "103.106.238.10")
+            }
             if (withBearer && bearer.isNotBlank()) setRequestProperty("Authorization", "Bearer $bearer")
             else setRequestProperty("X-Client-Token", token())
             if (body != null) { doOutput = true; setRequestProperty("Content-Type", "application/json") }
@@ -861,15 +865,30 @@ object CinedorCatalog {
     }
 
     /** MovieBox straight from the phone, when Server 1's worker has nothing (its host can be rate-limited). */
+    @Volatile private var addressHelps = false
+
     private fun viaMovieBox(path: String, body: String? = null, withBearer: Boolean = false): List<PosterItem> {
-        for (h in HOSTS) {
-            val r = runCatching {
-                if (withBearer && bearer.isBlank()) direct(h, "/wefeed-h5api-bff/subject/everyone-search")
-                direct(h, path, body, withBearer)
-            }.getOrNull() ?: continue
-            if (r.code in 200..299) {
-                val l = parse(r.body)
-                if (l.isNotEmpty()) return l
+        val ways = if (addressHelps) listOf(true, false) else listOf(false, true)
+        for (withAddress in ways) {
+            for (h in HOSTS) {
+                val r = runCatching {
+                    if (withBearer && bearer.isBlank()) direct(h, "/wefeed-h5api-bff/subject/everyone-search", withAddress = withAddress)
+                    var res = direct(h, path, body, withBearer, withAddress)
+                    if (withBearer && res.code in setOf(400, 401)) {
+                        // Old login token: get a fresh one and ask again.
+                        bearer = ""
+                        direct(h, "/wefeed-h5api-bff/subject/everyone-search", withAddress = withAddress)
+                        res = direct(h, path, body, withBearer, withAddress)
+                    }
+                    res
+                }.getOrNull() ?: continue
+                if (r.code in 200..299) {
+                    val l = parse(r.body)
+                    if (l.isNotEmpty()) {
+                        addressHelps = withAddress
+                        return l
+                    }
+                }
             }
         }
         return emptyList()
