@@ -1,2 +1,4 @@
-- Notify: new Collection mode — pick up to 3 posters for one notification
-- Single-title notifications send the portrait poster (shown on the right)
+- Settings: new "More servers" card — turn Cinedor 3, 4 and 5 on or off for every phone, and change their links
+- Custom TV channels: Group, Referer and User-Agent fields
+- App sections: switch for the "Latest Bangla & Dubbed" row
+- New in 24h: Server 1 shows MovieBox's real newest movies and series (no longer the Trending list)

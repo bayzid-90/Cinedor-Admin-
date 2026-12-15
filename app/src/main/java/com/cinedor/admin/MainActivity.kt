@@ -1625,6 +1625,42 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                         cs.changed()
                     })
                 }
+                // The other servers (shown in the app as Cinedor 3, 4 and 5): their links and an on / off switch each.
+                var srvTick by remember { mutableIntStateOf(0) }
+                val serversOn = remember(cs.tick) { root.optJSONObject("serversOn") ?: JSONObject().also { root.put("serversOn", it) } }
+                var s3 by remember { mutableStateOf(root.optString("server3Url", "")) }
+                var s4 by remember { mutableStateOf(root.optString("server4Url", "")) }
+                var s5 by remember { mutableStateOf(root.optString("server5Url", "")) }
+                SheetCard(Icons.Rounded.Dns, Color(0xFFF59E0B), "More servers", "Turn a server off to hide all of its titles and links on every phone. Tap Publish after changing.") {
+                    listOf(
+                        Triple("server3", "Cinedor 4 (MovieNest)", true),
+                        Triple("server4", "Cinedor 3 (bdhdmusic23)", false),
+                        Triple("server5", "Cinedor 5 (rtally)", false)
+                    ).forEach { (key, label, byDefault) ->
+                        val on = remember(srvTick, cs.tick) { serversOn.optBoolean(key, byDefault) }
+                        ToggleRow(label, if (on) "On" else "Off", checked = on, onChange = {
+                            serversOn.put(key, it)
+                            cs.changed()
+                            srvTick++
+                        })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    AdminField("Cinedor 4 worker link (empty = built-in)", s3, {
+                        s3 = it.trim()
+                        root.put("server3Url", s3)
+                        cs.changed()
+                    })
+                    AdminField("Cinedor 3 site links, comma separated (empty = built-in)", s4, {
+                        s4 = it.trim()
+                        root.put("server4Url", s4)
+                        cs.changed()
+                    })
+                    AdminField("Cinedor 5 site links, comma separated (empty = built-in)", s5, {
+                        s5 = it.trim()
+                        root.put("server5Url", s5)
+                        cs.changed()
+                    })
+                }
                 // Live TV: link of an .m3u playlist that replaces the channel list inside the app
                 var tvUrl by remember { mutableStateOf(root.optString("tvPlaylistUrl", "")) }
                 SheetCard(Icons.Rounded.LiveTv, Color(0xFFF87171), "Live TV playlist", ".m3u playlist link (leave empty = channels inside the app)") {
@@ -1640,6 +1676,9 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                 var chName by remember { mutableStateOf("") }
                 var chUrl by remember { mutableStateOf("") }
                 var chLogo by remember { mutableStateOf("") }
+                var chGroup by remember { mutableStateOf("") }
+                var chReferer by remember { mutableStateOf("") }
+                var chAgent by remember { mutableStateOf("") }
                 SheetCard(Icons.Rounded.LiveTv, Color(0xFFEF4444), "Custom TV channels", "Add any channel with its stream link (.m3u8). It shows first in the app's TV tab.") {
                     for (i in 0 until chArr.length()) {
                         val o = chArr.optJSONObject(i) ?: continue
@@ -1660,13 +1699,20 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                     AdminField("Channel name (e.g. Nagorik TV)", chName, { chName = it })
                     AdminField("Stream link (https://….m3u8)", chUrl, { chUrl = it.trim() })
                     AdminField("Logo link (optional)", chLogo, { chLogo = it.trim() })
+                    AdminField("Group, e.g. News, Sports, Bangla (optional)", chGroup, { chGroup = it })
+                    AdminField("Referer, if the stream needs one (optional)", chReferer, { chReferer = it.trim() })
+                    AdminField("User-Agent, if the stream needs one (optional)", chAgent, { chAgent = it.trim() })
                     SecondaryButton("Add channel", Modifier.fillMaxWidth(), icon = Icons.Rounded.LiveTv) {
                         when {
                             chName.isBlank() -> Toast.makeText(context, "Write the channel name", Toast.LENGTH_SHORT).show()
                             !chUrl.startsWith("http") -> Toast.makeText(context, "Paste the stream link (starts with https://)", Toast.LENGTH_SHORT).show()
                             else -> {
-                                chArr.put(JSONObject().put("name", chName.trim()).put("url", chUrl).put("logo", chLogo).put("enabled", true))
-                                chName = ""; chUrl = ""; chLogo = ""
+                                chArr.put(JSONObject().put("name", chName.trim()).put("url", chUrl).put("logo", chLogo).put("enabled", true).apply {
+                                    if (chGroup.isNotBlank()) put("group", chGroup.trim())
+                                    if (chReferer.isNotBlank()) put("referer", chReferer)
+                                    if (chAgent.isNotBlank()) put("userAgent", chAgent)
+                                })
+                                chName = ""; chUrl = ""; chLogo = ""; chGroup = ""; chReferer = ""; chAgent = ""
                                 cs.changed()
                                 chTick++
                                 Toast.makeText(context, "Added — tap Publish to send it to every phone", Toast.LENGTH_LONG).show()
@@ -1697,6 +1743,7 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                         "picks" to "Cinedor Picks row (Home)",
                         "continueWatching" to "Continue Watching (Home)",
                         "newUploads" to "New uploads row (Home)",
+                        "banglaLatest" to "Latest Bangla & Dubbed row (Home)",
                         "sports" to "Live sports row (Home)"
                     ).forEach { (key, label) ->
                         val on = remember(secTick, cs.tick) { sections.optBoolean(key, true) }

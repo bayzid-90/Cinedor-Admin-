@@ -121,7 +121,13 @@ object AdminWatch {
             val s1 = runCatching { CinedorCatalog.latest() }.getOrDefault(emptyList())
             val all = (s2.map { it to 2 } + s1.map { it to 1 }).filter { titleKey(it.first.title).isNotBlank() }
             if (all.isNotEmpty()) {
-                val seen = p.getStringSet("title_keys", null)
+                // Server 1's list changed from Trending to the real newest titles: the first time, its titles
+                // are only remembered (no burst of alerts for titles that are not new).
+                val firstNewest = !p.getBoolean("s1_newest_seeded", false) && s1.isNotEmpty()
+                val seen = p.getStringSet("title_keys", null)?.let { keys ->
+                    if (firstNewest) keys + s1.map { titleKey(it.title) } else keys
+                }
+                if (firstNewest) p.edit().putBoolean("s1_newest_seeded", true).apply()
                 if (seen != null) {
                     newTitles += all.filter { titleKey(it.first.title) !in seen }.distinctBy { titleKey(it.first.title) }
                 }

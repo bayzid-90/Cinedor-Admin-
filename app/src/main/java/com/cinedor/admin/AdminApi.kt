@@ -897,8 +897,25 @@ object CinedorCatalog {
     suspend fun trending(): List<PosterItem> = withContext(Dispatchers.IO) {
         get("/api/v1/trending?source=all").ifEmpty { viaMovieBox("/wefeed-h5api-bff/subject/trending?page=1&perPage=28") }
     }
+    /**
+     * Server 1's newest titles. When the worker can't answer, MovieBox's own newest-first lists
+     * (movies and series) are read directly; its Trending list is not "new", so it is never used here.
+     */
     suspend fun latest(): List<PosterItem> = withContext(Dispatchers.IO) {
-        get("/api/v1/updates-24h?source=all").ifEmpty { viaMovieBox("/wefeed-h5api-bff/subject/trending?page=1&perPage=28") }
+        get("/api/v1/updates-24h?source=all").ifEmpty {
+            fun newest(channel: Int) = viaMovieBox(
+                "/wefeed-h5api-bff/subject/filter",
+                JSONObject().put("channelId", channel).put("page", 1).put("perPage", 24).put("sort", "Latest").toString()
+            )
+            val movies = newest(1)
+            val series = newest(2)
+            buildList {
+                for (i in 0 until maxOf(movies.size, series.size)) {
+                    movies.getOrNull(i)?.let { add(it) }
+                    series.getOrNull(i)?.let { add(it) }
+                }
+            }
+        }
     }
     suspend fun search(q: String): List<PosterItem> = withContext(Dispatchers.IO) {
         if (q.isBlank()) emptyList()
