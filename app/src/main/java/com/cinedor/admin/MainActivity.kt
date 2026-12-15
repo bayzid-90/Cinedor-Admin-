@@ -150,6 +150,8 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.DateFormat
@@ -1602,6 +1604,8 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                 }
                 // Server 2: link of the extra content worker (worker/server2-worker.js)
                 var s2 by remember { mutableStateOf(root.optString("server2Url", "")) }
+                SectionTitle("Website", "cinedor.netlify.app")
+                WebsiteCard(store, cs)
                 SectionTitle("Content")
                 // Server 1: the Cinedor API on PHP hosting (cinedor-api-php folder). Tried before the Cloudflare worker.
                 var s1 by remember { mutableStateOf(root.optString("server1Url", "")) }
@@ -2783,6 +2787,97 @@ private fun InboxDialog(onClose: () -> Unit, onSend: (InboxEntry) -> Unit) {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+
+/**
+ * Website control (config "web"): what the poster cards on the website show, its servers and the
+ * link of this Admin worker, which counts the website's views. Pins and captions come from the same
+ * "Pin on Home" as the app. The top viewed titles are read from the worker.
+ */
+@Composable
+private fun WebsiteCard(store: AdminStore, cs: ConfigState) {
+    val scope = rememberCoroutineScope()
+    val web = remember(cs.tick) { cs.section("web") }
+    var tick by remember { mutableIntStateOf(0) }
+    var statsUrl by remember(cs.tick) { mutableStateOf(web.optString("statsUrl", "")) }
+    var top by remember { mutableStateOf<List<Pair<String, Int>>?>(null) }
+    var topError by remember { mutableStateOf("") }
+    var loadingTop by remember { mutableStateOf(false) }
+    val base = statsUrl.trim().trimEnd('/').ifBlank { store.workerUrl }
+    SheetCard(Icons.Rounded.Language, Color(0xFF22D3EE), "Website", "Poster badges, views, upload time and servers on the website. Tap Publish after changing.") {
+        Text("Poster cards", color = AdminColors.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+        listOf(
+            Triple("views", "Views", "How many people watched it on the website"),
+            Triple("dates", "Upload time", "\"2 দিন আগে\" under the poster"),
+            Triple("pinBadge", "Pinned badge", "Titles pinned with Pin on Home"),
+            Triple("caption", "Caption", "The yellow text you write when pinning, e.g. Best Quality"),
+            Triple("quality", "Quality badge", "WEB-DL, HDRip, 4K…"),
+            Triple("rating", "IMDb rating", null),
+            Triple("badges", "Language and type", "বাংলা ডাব, হিন্দি, মুভি, সিরিজ")
+        ).forEach { (key, label, hint) ->
+            val on = remember(tick, cs.tick) { web.optBoolean(key, true) }
+            ToggleRow(label, hint, checked = on, onChange = { web.put(key, it); cs.changed(); tick++ })
+        }
+        Text("Servers on the website", color = AdminColors.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+        val serversOn = remember(cs.tick) { cs.section("serversOn") }
+        listOf(
+            Triple("server1", "Cinedor 1 (MovieBox)", true),
+            Triple("server4", "Cinedor 3 (download and watch)", false)
+        ).forEach { (key, label, byDefault) ->
+            val on = remember(tick, cs.tick) { serversOn.optBoolean(key, byDefault) }
+            ToggleRow(label, "Same switch as the app", checked = on, onChange = { serversOn.put(key, it); cs.changed(); tick++ })
+        }
+        Text(
+            "Cinedor 2 is always on. Cinedor 4 (MovieNest) can't play on a website, so it is not shown there.",
+            color = AdminColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp)
+        )
+        // Phone app release time on the website's download page (countdown until then).
+        var release by remember(cs.tick) { mutableStateOf(if (web.has("appRelease")) web.optString("appRelease") else "2026-12-16 13:30") }
+        Text("Phone app release", color = AdminColors.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+        AdminField("Date and time, Bangladesh (2026-12-16 13:30). Empty = download now", release, {
+            release = it.trim()
+            web.put("appRelease", release)
+            cs.changed()
+        })
+        val badRelease = release.isNotBlank() && !Regex("""\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}""").matches(release)
+        if (badRelease) Text("Write it like 2026-12-16 13:30 (24-hour time)", color = AdminColors.RedBright, fontSize = 12.sp)
+        AdminField("View counter link (empty = this Admin worker)", statsUrl, {
+            statsUrl = it.trim()
+            web.put("statsUrl", statsUrl)
+            cs.changed()
+        })
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Most watched on the website", color = AdminColors.Text, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(enabled = !loadingTop, onClick = {
+                loadingTop = true
+                topError = ""
+                scope.launch {
+                    val r = withContext(Dispatchers.IO) { runCatching { http("$base/web/stats") } }
+                    val j = r.getOrNull()?.takeIf { it.code in 200..299 }?.let { runCatching { JSONObject(it.body) }.getOrNull() }
+                    if (j == null) {
+                        topError = "The worker did not answer. Deploy the new worker file first."
+                    } else {
+                        val arr = j.optJSONArray("top") ?: JSONArray()
+                        top = (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { it.optString("name").ifBlank { it.optString("k") } to it.optInt("n") } }
+                    }
+                    loadingTop = false
+                }
+            }) { Text(if (loadingTop) "Loading…" else "Load", color = AdminColors.RedBright) }
+        }
+        if (topError.isNotBlank()) Text(topError, color = AdminColors.RedBright, fontSize = 12.sp)
+        top?.let { list ->
+            if (list.isEmpty()) Text("No views yet.", color = AdminColors.Muted, fontSize = 13.sp)
+            list.take(15).forEachIndexed { i, (name, n) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${i + 1}.", color = AdminColors.Muted, fontSize = 13.sp, modifier = Modifier.width(28.dp))
+                    Text(name, color = AdminColors.Text, fontSize = 13.5.sp, maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(n.toString(), color = Color(0xFF22D3EE), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                 }
             }
         }

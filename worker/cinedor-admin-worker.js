@@ -7,6 +7,7 @@
  *   POST /config  -> saves console/app-config.json (popups, premium, maintenance...)
  *   GET  /health  -> "ok"
  *   GET  /p/<id>  -> a poster the admin uploaded (stored in Firestore posters/<id>), public
+ *   /web/view, /web/seen, /web/stats -> website view counts and "added" dates, public (see below)
  *
  * Every request (except /health) needs "Authorization: Bearer <Firebase ID token>" and the
  * token's user id must equal ADMIN_UID. Secrets never leave the worker.
@@ -411,6 +412,109 @@ async function servePoster(request, url, env) {
   return res;
 }
 
+// ------------------------------------------------------------------ website stats (public)
+// The Cinedor website counts how many people start a video on it, and remembers when each title
+// first showed up in its "new uploads" list. Both live in Firestore and are written only here,
+// with the service account, so the Firestore rules stay closed.
+//   POST /web/view  {k, name}   one view (one per visitor and title every 6 hours)
+//   POST /web/seen  {keys:[...]} titles on the first page of new uploads
+//   GET  /web/stats             {views:{key:n}, seen:{key:ms}, top:[...]} (cached 15 minutes)
+const WEB_KEY = /^[a-z0-9ঀ-৿ ]{1,100}$/;
+const fsBase = (env) => `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents`;
+const webDocId = (k) => k.replace(/ /g, "-");
+const quoteField = (k) => "`" + k.replace(/\\/g, "\\\\").replace(/`/g, "\\`") + "`";
+
+async function fsCall(env, path, body, method = "POST") {
+  const token = await fcmAccessToken(env);
+  const r = await fetch(fsBase(env) + path, {
+    method,
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!r.ok && r.status !== 404) throw new Error("Firestore " + r.status);
+  return r.status === 404 ? null : r.json();
+}
+
+/** True once per visitor and [key] within [seconds] (uses the edge cache as a small memory). */
+async function firstTime(request, url, key, seconds) {
+  const ip = request.headers.get("CF-Connecting-IP") || "";
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ip + "|" + key));
+  const id = bytesToB64url(new Uint8Array(hash)).slice(0, 32);
+  const cacheKey = new Request(url.origin + "/__seen/" + id);
+  if (await caches.default.match(cacheKey)) return false;
+  await caches.default.put(cacheKey, new Response("1", { headers: { "Cache-Control": "public, max-age=" + seconds } }));
+  return true;
+}
+
+async function webStats(env, url, fresh = false) {
+  const cacheKey = new Request(url.origin + "/__webstats");
+  if (!fresh) {
+    const hit = await caches.default.match(cacheKey);
+    if (hit) return hit.json();
+  }
+  const rows = await fsCall(env, ":runQuery", {
+    structuredQuery: { from: [{ collectionId: "webViews" }], orderBy: [{ field: { fieldPath: "n" }, direction: "DESCENDING" }], limit: 400 },
+  });
+  const views = {};
+  const top = [];
+  for (const r of rows || []) {
+    const f = r.document && r.document.fields;
+    if (!f || !f.k) continue;
+    const n = Number(f.n?.integerValue || 0);
+    views[f.k.stringValue] = n;
+    if (top.length < 30) top.push({ k: f.k.stringValue, name: f.name?.stringValue || f.k.stringValue, n });
+  }
+  const seenDoc = await fsCall(env, "/webMeta/seen", null, "GET");
+  const seen = {};
+  const m = seenDoc?.fields?.m?.mapValue?.fields || {};
+  for (const k in m) seen[k] = Number(m[k].integerValue || 0);
+  const out = { ok: true, views, seen, top, at: Date.now() };
+  await caches.default.put(cacheKey, new Response(JSON.stringify(out), { headers: { "Cache-Control": "public, max-age=900" } }));
+  return out;
+}
+
+async function webRoute(request, url, env) {
+  if (url.pathname === "/web/stats" && request.method === "GET") {
+    const out = await webStats(env, url);
+    return new Response(JSON.stringify(out), { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=300", ...cors(env) } });
+  }
+  const body = await request.json().catch(() => ({}));
+  if (url.pathname === "/web/view" && request.method === "POST") {
+    const k = String(body.k || "").trim();
+    if (!WEB_KEY.test(k)) return json(env, 400, { ok: false, error: "Bad key" });
+    if (!(await firstTime(request, url, "v:" + k, 6 * 3600))) return json(env, 200, { ok: true, counted: false });
+    const name = String(body.name || "").slice(0, 120);
+    await fsCall(env, ":commit", {
+      writes: [{
+        update: { name: `${fsBase(env).replace("https://firestore.googleapis.com/v1/", "")}/webViews/${webDocId(k)}`, fields: { k: { stringValue: k }, name: { stringValue: name } } },
+        updateMask: { fieldPaths: ["k", "name"] },
+        updateTransforms: [
+          { fieldPath: "n", increment: { integerValue: "1" } },
+          { fieldPath: "last", setToServerValue: "REQUEST_TIME" },
+        ],
+      }],
+    });
+    return json(env, 200, { ok: true, counted: true });
+  }
+  if (url.pathname === "/web/seen" && request.method === "POST") {
+    const keys = [...new Set((Array.isArray(body.keys) ? body.keys : []).map((k) => String(k).trim()).filter((k) => WEB_KEY.test(k)))].slice(0, 60);
+    if (!keys.length || !(await firstTime(request, url, "seen", 1800))) return json(env, 200, { ok: true, added: 0 });
+    const stats = await webStats(env, url);
+    const missing = keys.filter((k) => !(k in stats.seen));
+    if (!missing.length) return json(env, 200, { ok: true, added: 0 });
+    // The very first list only marks titles as known (0 = date unknown), so old titles don't all show "today".
+    const first = Object.keys(stats.seen).length === 0;
+    const now = String(first ? 0 : Date.now());
+    const fields = {};
+    for (const k of missing) fields[k] = { integerValue: now };
+    const mask = missing.map((k) => "updateMask.fieldPaths=" + encodeURIComponent("m." + quoteField(k))).join("&");
+    await fsCall(env, "/webMeta/seen?" + mask, { fields: { m: { mapValue: { fields } } } }, "PATCH");
+    await webStats(env, url, true);
+    return json(env, 200, { ok: true, added: missing.length });
+  }
+  return json(env, 404, { ok: false, error: "Not found" });
+}
+
 export default {
   async fetch(request, rawEnv) {
     const env = { ...DEFAULTS, ...rawEnv };
@@ -418,6 +522,13 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { headers: cors(env) });
     if (url.pathname === "/health") return json(env, 200, { ok: true });
     if (url.pathname.startsWith("/p/") && request.method === "GET") return servePoster(request, url, env);
+    if (url.pathname.startsWith("/web/")) {
+      try {
+        return await webRoute(request, url, env);
+      } catch (e) {
+        return json(env, 500, { ok: false, error: "Stats are not available right now" });
+      }
+    }
     if (url.pathname === "/ai" && request.method === "POST") {
       try {
         const auth = request.headers.get("Authorization") || "";
