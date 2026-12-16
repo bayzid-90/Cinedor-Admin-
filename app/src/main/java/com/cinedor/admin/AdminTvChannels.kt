@@ -125,6 +125,27 @@ fun TvChannelsEditor(root: JSONObject, onChanged: () -> Unit) {
         for (i in a.length() - 1 downTo 0) if (a.optJSONObject(i)?.optString("key") == k) a.remove(i)
     }
 
+    fun featuredKey(): String = root.optJSONObject("tvFeatured")?.takeIf { it.optBoolean("enabled", true) }?.optString("key").orEmpty()
+
+    // The channel on top of the app's Live TV ("Live now"), with a button to take it off.
+    val feat = remember(tick) { root.optJSONObject("tvFeatured")?.takeIf { it.optBoolean("enabled", true) } }
+    if (feat != null) {
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x33E50914)).padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("ON TOP NOW", color = AdminColors.RedBright, fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+                Text(feat.optString("title").ifBlank { feat.optString("name") }, color = AdminColors.Text, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (feat.optString("title").isNotBlank()) Text(feat.optString("name"), color = AdminColors.Muted, fontSize = 11.sp, maxLines = 1)
+            }
+            TextButton(onClick = {
+                root.remove("tvFeatured"); onChanged(); tick++
+                Toast.makeText(context, "Removed — tap Publish to send it to every phone", Toast.LENGTH_LONG).show()
+            }) { Text("Remove", color = AdminColors.RedBright, fontWeight = FontWeight.Bold) }
+        }
+    }
+
     if (channels == null) {
         SecondaryButton(if (loading) "Loading…" else "Load all channels", Modifier.fillMaxWidth(), icon = Icons.Rounded.LiveTv) {
             if (loading) return@SecondaryButton
@@ -168,6 +189,7 @@ fun TvChannelsEditor(root: JSONObject, onChanged: () -> Unit) {
                 Text(title, color = if (hidden) AdminColors.Muted else AdminColors.Text, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(link, color = AdminColors.Muted, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val tag = buildList {
+                    if (AdminTvList.key(ch.name) == featuredKey()) add("ON TOP")
                     if (ov != null) add(if (hidden) "HIDDEN" else "EDITED")
                     if (ch.links > 1) add("${ch.links} links")
                 }.joinToString(" · ")
@@ -188,6 +210,10 @@ fun TvChannelsEditor(root: JSONObject, onChanged: () -> Unit) {
         var url by remember(ch) { mutableStateOf(ov?.optString("url").orEmpty().ifBlank { ch.url }) }
         var logo by remember(ch) { mutableStateOf(ov?.optString("logo").orEmpty().ifBlank { ch.logo }) }
         var hide by remember(ch) { mutableStateOf(ov?.optBoolean("hidden", false) == true) }
+        val wasTop = AdminTvList.key(ch.name) == featuredKey()
+        var top by remember(ch) { mutableStateOf(wasTop) }
+        var topTitle by remember(ch) { mutableStateOf(if (wasTop) root.optJSONObject("tvFeatured")?.optString("title").orEmpty() else "") }
+        var topNote by remember(ch) { mutableStateOf(if (wasTop) root.optJSONObject("tvFeatured")?.optString("note").orEmpty() else "") }
         AlertDialog(
             onDismissRequest = { editing = null },
             title = { Text("Edit ${ch.name}") },
@@ -197,6 +223,11 @@ fun TvChannelsEditor(root: JSONObject, onChanged: () -> Unit) {
                     AdminField("Stream link (.m3u8)", url, { url = it.trim() })
                     AdminField("Logo link", logo, { logo = it.trim() })
                     ToggleRow("Hide this channel", "Off the list on every phone", checked = hide, onChange = { hide = it })
+                    ToggleRow("Show on top (LIVE NOW)", "Big card on top of the app's Live TV", checked = top, onChange = { top = it })
+                    if (top) {
+                        AdminField("Show name (optional, e.g. BPL Final)", topTitle, { topTitle = it.take(60) })
+                        AdminField("Small line (optional, e.g. Today 7:00 PM)", topNote, { topNote = it.take(80) })
+                    }
                 }
             },
             confirmButton = {
@@ -209,6 +240,10 @@ fun TvChannelsEditor(root: JSONObject, onChanged: () -> Unit) {
                     if (logo.startsWith("http") && logo != ch.logo) { o.put("logo", logo); changed = true }
                     if (hide) { o.put("hidden", true); changed = true }
                     if (changed) arr().put(o)
+                    if (top) {
+                        root.put("tvFeatured", JSONObject().put("enabled", true).put("key", AdminTvList.key(ch.name))
+                            .put("name", name.trim().ifBlank { ch.name }).put("title", topTitle.trim()).put("note", topNote.trim()))
+                    } else if (wasTop) root.remove("tvFeatured")
                     onChanged(); tick++; editing = null
                     Toast.makeText(context, "Saved — tap Publish to send it to every phone", Toast.LENGTH_LONG).show()
                 }) { Text("Save", color = AdminColors.RedBright, fontWeight = FontWeight.Bold) }
