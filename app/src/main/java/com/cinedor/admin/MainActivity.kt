@@ -1538,7 +1538,9 @@ private fun PopupsScreen(cs: ConfigState, store: AdminStore, team: TeamAdmin) {
                 // Premium plans first, so it is easy to find.
                 if (store.can("popups") || store.can("premium")) POPUPS.filter { it.key == "premiumSystem" }.forEach { PopupCard(it) }
                 if (store.can("premium")) PremiumCodesSection(team)
+                if (store.can("ads")) SponsoredEditor(cs.section("sponsored")) { cs.changed() }
                 if (store.can("ads")) AdsEditor(cs.section("ads")) { cs.changed() }
+                if (store.can("popups")) UpdatePageCard(cs.section("")) { cs.changed() }
                 if (store.can("popups")) POPUPS.filter { it.key != "premiumSystem" }.forEach { PopupCard(it) }
             }
         }
@@ -1621,6 +1623,21 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                         root.put("server1Key", s1Key)
                         cs.changed()
                     })
+                }
+                // Cinedor API (the worker with the control panel at /admin): Cinedor 2-5 go through it first.
+                var apiUrl by remember { mutableStateOf(root.optString("apiUrl", "")) }
+                var apiKey by remember { mutableStateOf(root.optString("apiKey", "")) }
+                SheetCard(Icons.Rounded.Dns, Color(0xFFE50914), "Cinedor API", "The app asks Cinedor 2, 3, 4 and 5 through this API (servers' own links stay as backups). Empty = off.") {
+                    AdminField("https://….workers.dev", apiUrl, {
+                        apiUrl = it.trim()
+                        root.put("apiUrl", apiUrl)
+                        cs.changed()
+                    })
+                    AdminField("API key (made in the API's control panel)", apiKey, {
+                        apiKey = it.trim()
+                        root.put("apiKey", apiKey)
+                        cs.changed()
+                    }, password = true)
                 }
                 SheetCard(Icons.Rounded.Dns, Color(0xFF34D399), "Server 2", "Worker links, separated by commas — the first is used, the rest are backups") {
                     AdminField("https://main.workers.dev, https://backup.workers.dev", s2, {

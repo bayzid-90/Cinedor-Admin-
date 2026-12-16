@@ -285,6 +285,85 @@ fun AdsEditor(adsObj: JSONObject, onChanged: () -> Unit) {
     }
 }
 
+// =============================================================== Sponsored
+
+/**
+ * Sponsored posters shown inside the big poster slider on the app's Home ("sponsored" section).
+ * Tapping one opens its link. Premium users don't see them.
+ */
+@Composable
+fun SponsoredEditor(obj: JSONObject, onChanged: () -> Unit) {
+    var enabled by remember { mutableStateOf(obj.optBoolean("enabled", false)) }
+    var tick by remember { mutableIntStateOf(0) }
+    val items = obj.optJSONArray("items") ?: JSONArray().also { obj.put("items", it) }
+
+    GlassCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Rounded.Campaign, Color(0xFFE50914), 44.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Sponsored", color = AdminColors.Text, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                Text("Posters inside the Home slider · tap opens your link", color = AdminColors.Muted, fontSize = 12.sp)
+            }
+            StatusChip(enabled)
+        }
+        ToggleRow("Show sponsored posters", null, enabled) { enabled = it; obj.put("enabled", it); onChanged() }
+
+        androidx.compose.runtime.key(tick) {
+            for (i in 0 until items.length()) {
+                val ad = items.optJSONObject(i) ?: continue
+                var title by remember { mutableStateOf(ad.optString("title")) }
+                var image by remember { mutableStateOf(ad.optString("image")) }
+                var link by remember { mutableStateOf(ad.optString("link")) }
+                var on by remember { mutableStateOf(ad.optBoolean("enabled", true)) }
+                Spacer(Modifier.height(10.dp))
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(AdminColors.Field)
+                        .border(1.dp, AdminColors.Line, RoundedCornerShape(16.dp)).padding(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(title.ifBlank { "Poster ${i + 1}" }, color = AdminColors.Text, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Box(
+                            Modifier.size(36.dp).clip(CircleShape).clickable {
+                                items.remove(i); onChanged(); tick++
+                            },
+                            contentAlignment = Alignment.Center
+                        ) { Icon(Icons.Rounded.Delete, contentDescription = "Delete poster", tint = AdminColors.Muted) }
+                    }
+                    AdminField("Name (only for you)", title, { title = it; ad.put("title", it); onChanged() })
+                    AdminField("Poster image link (tall, about 3:4)", image, {
+                        image = it.trim(); ad.put("image", image); onChanged()
+                    })
+                    if (image.startsWith("http")) {
+                        AsyncImage(
+                            model = image, contentDescription = null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth(0.6f).aspectRatio(0.75f).clip(RoundedCornerShape(14.dp))
+                        )
+                    }
+                    AdminField("When tapped, open (website, page or WhatsApp link)", link, { link = it.trim(); ad.put("link", link); onChanged() })
+                    ToggleRow("Running", null, on) { on = it; ad.put("enabled", it); onChanged() }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        SecondaryButton("Add a sponsored poster", Modifier.fillMaxWidth(), icon = Icons.Rounded.Add) {
+            items.put(JSONObject().put("id", "sp" + System.currentTimeMillis()).put("title", "").put("image", "").put("link", "").put("enabled", true))
+            onChanged(); tick++
+        }
+    }
+}
+
+/** Web page the app's update window opens with "Update in browser" ("updateUrl" in the settings). */
+@Composable
+fun UpdatePageCard(root: JSONObject, onChanged: () -> Unit) {
+    var url by remember { mutableStateOf(root.optString("updateUrl", "")) }
+    GlassCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth()) {
+        Text("App update page", color = AdminColors.Text, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+        Text("Opened by \"Update in browser\" in the app's update window. Empty = cinedor.netlify.app", color = AdminColors.Muted, fontSize = 12.sp)
+        AdminField("https://…", url, { url = it.trim(); root.put("updateUrl", url); onChanged() })
+    }
+}
+
 // =============================================================== Premium codes
 
 @Composable
