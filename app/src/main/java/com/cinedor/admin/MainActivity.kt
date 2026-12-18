@@ -982,7 +982,7 @@ private fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, c
     // Titles from the Cinedor app itself (falls back to TMDB only if the app's server gives nothing).
     LaunchedEffect(query, feed, server) {
         loadingPosters = true
-        val s2 = cs.config?.optString("server2Url").orEmpty().split(',').first().trim()
+        val s2 = cs.config?.optString("server2Url").orEmpty().split(',').first().trim().ifBlank { Server2Posters.DEFAULT }
         posters = if (server == 2) {
             if (query.isNotBlank()) delay(400)
             Server2Posters.load(s2, query)
@@ -2000,7 +2000,7 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
         if (q.length < 2) { results = emptyList(); searching = false; return@LaunchedEffect }
         searching = true
         kotlinx.coroutines.delay(450)
-        val s2 = cs.config?.optString("server2Url").orEmpty().split(',').first().trim()
+        val s2 = cs.config?.optString("server2Url").orEmpty().split(',').first().trim().ifBlank { Server2Posters.DEFAULT }
         val found = kotlinx.coroutines.coroutineScope {
             val a = async { runCatching { CinedorCatalog.search(q) }.getOrDefault(emptyList()).map { NewEntry(it, 1) } }
             val b = async { runCatching { Server2Posters.load(s2, q) }.getOrDefault(emptyList()).map { NewEntry(it, 2) } }
@@ -2098,7 +2098,7 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
 
     LaunchedEffect(reloadTick, cs.config) {
         loading = true
-        val s2 = cs.config?.optString("server2Url").orEmpty().split(',').first().trim()
+        val s2 = cs.config?.optString("server2Url").orEmpty().split(',').first().trim().ifBlank { Server2Posters.DEFAULT }
         val one = runCatching { CinedorCatalog.latest() }.getOrDefault(emptyList()).map { NewEntry(it, 1) }
         val two = runCatching { Server2Posters.newest(s2) }.getOrDefault(emptyList()).map { NewEntry(it, 2) }
         val interleaved = buildList {

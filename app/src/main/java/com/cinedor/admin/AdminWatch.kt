@@ -124,10 +124,13 @@ object AdminWatch {
                 // Server 1's list changed from Trending to the real newest titles: the first time, its titles
                 // are only remembered (no burst of alerts for titles that are not new).
                 val firstNewest = !p.getBoolean("s1_newest_seeded", false) && s1.isNotEmpty()
+                // Server 2 had no link before (nothing came from it): its titles now are only remembered.
+                val firstS2 = !p.getBoolean("s2_seeded", false) && s2.isNotEmpty()
                 val seen = p.getStringSet("title_keys", null)?.let { keys ->
-                    if (firstNewest) keys + s1.map { titleKey(it.title) } else keys
+                    keys + (if (firstNewest) s1.map { titleKey(it.title) } else emptyList()) + (if (firstS2) s2.map { titleKey(it.title) } else emptyList())
                 }
                 if (firstNewest) p.edit().putBoolean("s1_newest_seeded", true).apply()
+                if (firstS2) p.edit().putBoolean("s2_seeded", true).apply()
                 if (seen != null) {
                     newTitles += all.filter { titleKey(it.first.title) !in seen }.distinctBy { titleKey(it.first.title) }
                 }
@@ -144,7 +147,7 @@ object AdminWatch {
             notify(context, 4100 + i, title, text, tab)
         }
         newTitles.forEach { (item, server) -> AdminInbox.addTitle(context, item, server) }
-        notifyTitles(context, newTitles)
+        notifyDaily(context, newTitles)
     }
 
     /**
@@ -185,7 +188,57 @@ object AdminWatch {
     }
 
     /**
-     * One notification per new title, with its poster, stacked in one group: the admin can open
+     * ONE notification for the whole day: how many new movies and series came on each server
+     * today ("Today 200 new titles"). It is the same notification, updated quietly as more come;
+     * no posters. A new day starts the count again.
+     */
+    private fun notifyDaily(context: Context, titles: List<Pair<PosterItem, Int>>) {
+        if (titles.isEmpty()) return
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val fresh = p.getString("day", null) != today
+        val day = if (fresh) JSONObject() else runCatching { JSONObject(p.getString("day_counts", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        fun add(k: String, n: Int) { day.put(k, day.optInt(k) + n) }
+        titles.forEach { (item, server) ->
+            val series = item.type == "Series" || item.type.contains("tv", true)
+            add("total", 1); add(if (series) "series" else "movies", 1); add("s$server", 1)
+        }
+        val names = (titles.map { it.first.title } + (day.optJSONArray("last")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList())).take(5)
+        day.put("last", JSONArray(names))
+        p.edit().putString("day", today).putString("day_counts", day.toString()).apply()
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_NEW, "New movies & series", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        // The old one-per-title notifications are cleared, so only the day's summary stays.
+        runCatching { nm.activeNotifications.filter { it.id >= 5000 || it.id == 4999 }.forEach { nm.cancel(it.id) } }
+        val total = day.optInt("total")
+        val title = "আজ নতুন $total টা মুভি ও সিরিজ এসেছে"
+        val parts = listOf(
+            "মুভি ${day.optInt("movies")} · সিরিজ ${day.optInt("series")}",
+            listOf(1, 2).filter { day.optInt("s$it") > 0 }.joinToString(" · ") { "Server $it: ${day.optInt("s$it")}" }
+        ).filter { it.isNotBlank() }
+        val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
+        parts.forEach { style.addLine(it) }
+        if (names.isNotEmpty()) style.addLine("সর্বশেষ: " + names.joinToString(", ").take(120))
+        val n = NotificationCompat.Builder(context, CHANNEL_NEW)
+            .setSmallIcon(R.drawable.ic_launcher_logo_mono)
+            .setContentTitle(title)
+            .setContentText(parts.joinToString(" | "))
+            .setStyle(style)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setContentIntent(openTab(context, 4998, "new"))
+            .build()
+        runCatching { nm.notify(4998, n) }
+    }
+
+    /**
+     * (No longer used: replaced by [notifyDaily].) One notification per new title, with its poster, stacked in one group: the admin can open
      * the group and see every title one by one. At most 10 at a time; the rest are counted in the
      * group summary and listed in the New tab.
      */
@@ -299,9 +352,10 @@ object AdminWatch {
     /** Server 2 link from the app settings (Firestore config/app, readable by everyone). */
     private fun server2Url(): String {
         val r = http("$DOCS/config/app")
-        if (r.code !in 200..299) return ""
+        if (r.code !in 200..299) return Server2Posters.DEFAULT
         val json = JSONObject(r.body).optJSONObject("fields")?.optJSONObject("json")?.optString("stringValue").orEmpty()
-        return runCatching { JSONObject(json).optString("server2Url").trim().trimEnd('/') }.getOrDefault("")
+        val saved = runCatching { JSONObject(json).optString("server2Url").split(',').first().trim().trimEnd('/') }.getOrDefault("")
+        return saved.ifBlank { Server2Posters.DEFAULT }
     }
 
     private fun notify(context: Context, id: Int, title: String, text: String, tab: String = "") {

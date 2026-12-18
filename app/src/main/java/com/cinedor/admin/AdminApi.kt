@@ -1058,6 +1058,8 @@ class TeamAdmin(private val store: AdminStore, private val auth: AdminAuth) {
 
 /** Titles from Server 2 (the user's own worker set as "server2Url" in System settings). */
 object Server2Posters {
+    /** Used when the app settings have no Server 2 link (the phone app has the same one built in). */
+    const val DEFAULT = "https://cinedor-server2.khanbhai19u.workers.dev"
     private val http = okhttp3.OkHttpClient.Builder()
         .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
         .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
