@@ -353,6 +353,66 @@ fun SponsoredEditor(obj: JSONObject, onChanged: () -> Unit) {
     }
 }
 
+/** "t.me/x" → "https://t.me/x". Only web links and the app's own pages; "" for anything else (as the app does). */
+fun fullLink(raw: String): String {
+    val s = raw.trim()
+    return when {
+        s.isEmpty() || s.any { it.isWhitespace() } -> ""
+        s.startsWith("cinedor://") || s.startsWith("https://") || s.startsWith("http://") -> s
+        "://" !in s && Regex("^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+([/?#].*)?$").matches(s) -> "https://$s"
+        else -> ""
+    }
+}
+
+/** Where one title's poster goes when tapped: a web link, or a page of the app picked below. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun PosterLinkField(link: String, onChange: (String) -> Unit) {
+    AdminField("When the poster is tapped, open (empty = the title)", link, { onChange(it.trim()) })
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.padding(top = 6.dp)
+    ) {
+        for ((page, label) in listOf("tv" to "Live TV", "shorts" to "Shorts", "downloads" to "Downloads", "premium" to "Premium", "feedback" to "Feedback")) {
+            val to = "cinedor://open?page=$page"
+            Chip(label, link == to) { onChange(if (link == to) "" else to) }
+        }
+    }
+    if (link.isNotBlank()) Text("The title itself won't open from its poster while this is set.", color = AdminColors.Muted, fontSize = 11.5.sp, modifier = Modifier.padding(top = 4.dp))
+}
+
+/** One link that opens from any poster, a few times a day ("posterLink" section). */
+@Composable
+fun PosterDirectLinkCard(obj: JSONObject, onChanged: () -> Unit) {
+    var enabled by remember { mutableStateOf(obj.optBoolean("enabled", false)) }
+    var link by remember { mutableStateOf(obj.optString("link")) }
+    var perDay by remember { mutableStateOf(obj.optInt("perDay", 3).toString()) }
+    var gap by remember { mutableStateOf(obj.optInt("gapMinutes", 10).toString()) }
+    val bad = link.isNotBlank() && fullLink(link).isEmpty()
+    GlassCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Rounded.Campaign, Color(0xFF3B82F6), 44.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Poster direct link", color = AdminColors.Text, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                Text("Any poster opens this link first · the next tap opens the film", color = AdminColors.Muted, fontSize = 12.sp)
+            }
+            StatusChip(enabled && fullLink(link).isNotEmpty())
+        }
+        ToggleRow("Open the link from posters", null, enabled) { enabled = it; obj.put("enabled", it); onChanged() }
+        AdminField("Link", link, { link = it.trim(); obj.put("link", link); onChanged() })
+        if (bad) Text("This link doesn't look right. Example: https://example.com", color = Color(0xFFFFB4B4), fontSize = 12.sp)
+        AdminField("Times a day for each person", perDay, {
+            perDay = it.filter(Char::isDigit).take(2); perDay.toIntOrNull()?.let { n -> obj.put("perDay", n); onChanged() }
+        }, number = true)
+        AdminField("Minutes between two openings", gap, {
+            gap = it.filter(Char::isDigit).take(4); gap.toIntOrNull()?.let { n -> obj.put("gapMinutes", n); onChanged() }
+        }, number = true)
+        Text("Premium users never get this link. Opening it too often makes people leave the app; 2 or 3 a day is safe.", color = AdminColors.Muted, fontSize = 11.5.sp, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
 /** Web page the app's update window opens with "Update in browser" ("updateUrl" in the settings). */
 @Composable
 fun UpdatePageCard(root: JSONObject, onChanged: () -> Unit) {

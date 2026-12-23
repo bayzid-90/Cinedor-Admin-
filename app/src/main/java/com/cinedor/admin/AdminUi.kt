@@ -168,8 +168,8 @@ fun Modifier.auroraBackground(): Modifier = this
 @Composable
 fun SectionTitle(title: String, subtitle: String? = null, modifier: Modifier = Modifier) {
     // New heading: small spaced capitals with a thin light line, the hint underneath.
-    Column(modifier.padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier.padding(start = 22.dp, end = 22.dp, top = if (title.isBlank()) 2.dp else 18.dp, bottom = 8.dp)) {
+        if (title.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title.uppercase(), color = AdminColors.Muted, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 1.8.sp)
             if (title.isNotBlank()) {
                 Spacer(Modifier.width(10.dp))
@@ -362,6 +362,9 @@ fun androidx.compose.foundation.layout.RowScope.ChoiceTile(text: String, icon: I
     }
 }
 
+/** On a page with a single setting its card is already open instead of a row to tap. */
+val LocalCardsOpen = androidx.compose.runtime.compositionLocalOf { false }
+
 /**
  * A setting as one compact row (icon, name, short hint, chevron). Tapping it opens a black-glass
  * sheet from the bottom with everything to change.
@@ -376,6 +379,21 @@ fun SheetCard(
     trailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    if (LocalCardsOpen.current) {
+        GlassCard(Modifier.padding(horizontal = 16.dp, vertical = 5.dp).fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+                IconBadge(icon, tint, 42.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = AdminColors.Text, fontWeight = FontWeight.Black, fontSize = 16.sp)
+                    Text(subtitle, color = AdminColors.Muted, fontSize = 12.sp)
+                }
+                trailing?.invoke()
+            }
+            content()
+        }
+        return
+    }
     var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     Row(
         Modifier

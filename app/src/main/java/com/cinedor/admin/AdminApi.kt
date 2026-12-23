@@ -14,7 +14,7 @@ import java.net.URLEncoder
 
 const val ADMIN_UID = "xCbK5jp6PNf8UvTIE4mZYYLhpBj2"
 const val DEFAULT_FIREBASE_KEY = "AIzaSyCddEpMsakf5vHeLlHuJLMPUCC50uTYOpY"
-/** Cinedor notification / settings worker (Cloudflare). Used when nothing is set in System › Advanced. */
+/** Cinedor notification / settings worker (Cloudflare). Used when nothing is set in Menu › Settings. */
 const val DEFAULT_WORKER = "https://fragrant-dust-19c9.khanbhai19u.workers.dev"
 
 class AdminException(message: String) : Exception(message)
@@ -347,7 +347,7 @@ class ConfigRepo(private val store: AdminStore, private val worker: WorkerApi, p
      */
     suspend fun uploadPoster(jpeg: ByteArray): String = withContext(Dispatchers.IO) {
         val base = store.workerUrl.trim().trimEnd('/')
-        if (!base.startsWith("http")) throw AdminException("Set the notification server in System › Advanced first")
+        if (!base.startsWith("http")) throw AdminException("Set the notification server in Menu › Settings first")
         val id = "p" + System.currentTimeMillis().toString(36) + (1000..9999).random()
         val fields = JSONObject()
             .put("data", JSONObject().put("stringValue", android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP)))

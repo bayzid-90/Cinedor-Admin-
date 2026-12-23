@@ -191,6 +191,7 @@ fun TitleEditDialog(
     var overview by remember { mutableStateOf(current?.optString("overview").orEmpty().ifBlank { item.overview }) }
     var hidden by remember { mutableStateOf(current?.optBoolean("hidden") == true) }
     var caption by remember { mutableStateOf(current?.optString("caption").orEmpty()) }
+    var link by remember { mutableStateOf(current?.optString("link").orEmpty()) }
     var pinned by remember { mutableStateOf(pinnedNow) }
     var uploading by remember { mutableStateOf("") }
     var savingPic by remember { mutableStateOf(false) }
@@ -267,6 +268,7 @@ fun TitleEditDialog(
             AdminField("Story", overview, { overview = it.take(1000) }, singleLine = false)
             AdminField("Poster link (or upload above)", poster, { poster = it.trim() })
             AdminField("Wide picture link (optional)", backdrop, { backdrop = it.trim() })
+            PosterLinkField(link) { link = it }
             ToggleRow(
                 if (pinned) "Pinned on Home" else "Pin on Home",
                 "Shows first in the app's slider and in Cinedor Picks, with the caption",
@@ -288,8 +290,14 @@ fun TitleEditDialog(
                 if (backdrop.startsWith("http")) e.put("backdrop", backdrop)
                 if (overview.isNotBlank() && overview.trim() != item.overview) e.put("overview", overview.trim())
                 if (caption.isNotBlank()) e.put("caption", caption.trim())
+                val goes = fullLink(link)
+                if (link.isNotBlank() && goes.isEmpty()) {
+                    Toast.makeText(context, "That link doesn't look right. Example: https://t.me/yourchannel", Toast.LENGTH_LONG).show()
+                    return@PrimaryButton
+                }
+                if (goes.isNotEmpty()) e.put("link", goes)
                 if (hidden) e.put("hidden", true)
-                val changed = e.has("title") || e.has("poster") || e.has("backdrop") || e.has("overview") || e.has("hidden") || e.has("caption")
+                val changed = e.has("title") || e.has("poster") || e.has("backdrop") || e.has("overview") || e.has("hidden") || e.has("caption") || e.has("link")
                 onSave(if (changed) e else null, pinned && !hidden)
             }
             Spacer(Modifier.height(8.dp))
@@ -306,7 +314,7 @@ fun TitleEditDialog(
                     val e = (current?.let { JSONObject(it.toString()) } ?: JSONObject().put("name", item.title))
                     if (hidden) e.remove("hidden") else e.put("hidden", true)
                     e.put("at", System.currentTimeMillis())
-                    val keep = e.has("title") || e.has("poster") || e.has("backdrop") || e.has("overview") || e.has("hidden") || e.has("caption")
+                    val keep = e.has("title") || e.has("poster") || e.has("backdrop") || e.has("overview") || e.has("hidden") || e.has("caption") || e.has("link")
                     // Deleting also unpins; showing again keeps it unpinned.
                     onSave(if (keep) e else null, false)
                 }

@@ -57,6 +57,8 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
@@ -67,18 +69,6 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Whatshot
-import androidx.compose.material.icons.filled.SpaceDashboard as FSpaceDashboard
-import androidx.compose.material.icons.filled.NewReleases as FNewReleases
-import androidx.compose.material.icons.outlined.NewReleases as ONewReleases
-import androidx.compose.material.icons.outlined.SpaceDashboard as OSpaceDashboard
-import androidx.compose.material.icons.filled.NotificationsActive as FNotificationsActive
-import androidx.compose.material.icons.outlined.NotificationsActive as ONotificationsActive
-import androidx.compose.material.icons.filled.Forum as FForum
-import androidx.compose.material.icons.outlined.Forum as OForum
-import androidx.compose.material.icons.filled.AutoAwesomeMosaic as FAutoAwesomeMosaic
-import androidx.compose.material.icons.outlined.AutoAwesomeMosaic as OAutoAwesomeMosaic
-import androidx.compose.material.icons.filled.Tune as FTune
-import androidx.compose.material.icons.outlined.Tune as OTune
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
@@ -231,7 +221,7 @@ class MainActivity : ComponentActivity() {
 // =============================================================== login
 
 @Composable
-private fun LogoMark(size: Int = 44) {
+internal fun LogoMark(size: Int = 44) {
     Box(
         modifier = Modifier
             .size(size.dp)
@@ -326,79 +316,6 @@ private fun ConnectionFields(store: AdminStore) {
 
 // =============================================================== home shell
 
-private enum class AdminTab(val label: String, val icon: ImageVector, val outline: ImageVector) {
-    DASHBOARD("Home", Icons.Filled.FSpaceDashboard, Icons.Outlined.OSpaceDashboard),
-    NEW("New", Icons.Filled.FNewReleases, Icons.Outlined.ONewReleases),
-    NOTIFY("Notify", Icons.Filled.FNotificationsActive, Icons.Outlined.ONotificationsActive),
-    FEEDBACK("Feedback", Icons.Filled.FForum, Icons.Outlined.OForum),
-    POPUPS("Popups", Icons.Filled.FAutoAwesomeMosaic, Icons.Outlined.OAutoAwesomeMosaic),
-    SYSTEM("System", Icons.Filled.FTune, Icons.Outlined.OTune)
-}
-
-/**
- * Floating capsule bottom bar: the active tab becomes a glowing red-violet pill with its icon and
- * name; the others show just their icon.
- */
-@Composable
-private fun AdminBottomBar(current: AdminTab, tabs: List<AdminTab>, onSelect: (AdminTab) -> Unit) {
-    // New dock: black solid glass, every tab with icon + name; the chosen one lights up white
-    // with a glowing line above it.
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-    ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .shadow(28.dp, RoundedCornerShape(26.dp), ambientColor = Color.Black, spotColor = Color.Black)
-                .liquidGlass(RoundedCornerShape(26.dp))
-                .padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            tabs.forEach { t ->
-                val sel = t == current
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable { onSelect(t) }
-                        .padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        Modifier
-                            .width(if (sel) 22.dp else 0.dp)
-                            .height(3.dp)
-                            .shadow(if (sel) 8.dp else 0.dp, RoundedCornerShape(2.dp), ambientColor = Color.White, spotColor = Color.White)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(if (sel) Color.White else Color.Transparent)
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Box(
-                        Modifier.size(width = 44.dp, height = 30.dp)
-                            .then(if (sel) Modifier.glassSelected(RoundedCornerShape(12.dp)) else Modifier),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            if (sel) t.icon else t.outline,
-                            contentDescription = t.label,
-                            tint = if (sel) Color.White else AdminColors.Muted,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        t.label, color = if (sel) Color.White else AdminColors.Muted,
-                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, fontSize = 10.5.sp, maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
 /** Shared state for the settings file so every tab edits the same copy. */
 private class ConfigState {
     var config by mutableStateOf<JSONObject?>(null)
@@ -427,12 +344,15 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
     var tab by remember {
         mutableStateOf(
             when (startTab) {
-                "new" -> AdminTab.NEW
-                "feedback" -> AdminTab.FEEDBACK
-                else -> AdminTab.DASHBOARD
+                "new" -> AdminPage.NEW
+                "feedback" -> AdminPage.FEEDBACK
+                else -> AdminPage.DASHBOARD
             }
         )
     }
+    var menuOpen by remember { mutableStateOf(false) }
+    // Back goes to the Dashboard first, then out of the app.
+    androidx.activity.compose.BackHandler(enabled = tab != AdminPage.DASHBOARD) { tab = AdminPage.DASHBOARD }
     var confirmLogout by remember { mutableStateOf(false) }
     var confirmPublish by remember { mutableStateOf(false) }
     val cs = remember { ConfigState() }
@@ -469,17 +389,22 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().padding(top = topBarHeight).hazeSource(haze)) {
             when (tab) {
-                AdminTab.DASHBOARD -> DashboardScreen(store, api, cs, cloud, onGo = { tab = it })
-                AdminTab.FEEDBACK -> FeedbackScreen(cloud, store, api)
-                AdminTab.NEW -> NewUploadsScreen(store, api, cs, repo, openEntry)
-                AdminTab.NOTIFY -> NotifyScreen(store, api, cloud, cs, repo)
-                AdminTab.POPUPS -> PopupsScreen(cs, store, team)
-                AdminTab.SYSTEM -> SystemScreen(store, api, cs, team, onLogout = { confirmLogout = true })
+                AdminPage.DASHBOARD -> DashboardScreen(store, api, cs, onGo = { if (it.allowed(store)) tab = it })
+                AdminPage.FEEDBACK -> FeedbackScreen(cloud, store, api)
+                AdminPage.NEW -> NewUploadsScreen(store, api, cs, repo, openEntry)
+                AdminPage.NOTIFY -> NotifyScreen(store, api, cloud, cs, repo)
+                AdminPage.USERS -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 120.dp)) { UsersSection(cloud) }
+                AdminPage.PREMIUM, AdminPage.ADS, AdminPage.LINKS, AdminPage.POPUPS ->
+                    androidx.compose.runtime.key(tab) { PopupsScreen(tab, cs, store, team, onGo = { tab = it }) }
+                else -> androidx.compose.runtime.key(tab) {
+                    CompositionLocalProvider(LocalCardsOpen provides (tab == AdminPage.LOGIN || tab == AdminPage.SECTIONS)) {
+                        SystemScreen(tab, store, api, cs, team, onLogout = { confirmLogout = true })
+                    }
+                }
             }
 
             // Floating "publish changes" bar whenever settings were edited
-            // Sits just above the new (taller) dock, never on top of it.
-            SlideUp(visible = cs.dirty, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 96.dp)) {
+            SlideUp(visible = cs.dirty, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) {
                 Row(
                     Modifier
                         .padding(12.dp)
@@ -501,16 +426,7 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
             }
         }
 
-        val tabs = AdminTab.entries.filter {
-            when (it) {
-                AdminTab.DASHBOARD -> true
-                AdminTab.NEW -> store.can("notify") || store.can("popups")
-                AdminTab.NOTIFY -> store.can("notify")
-                AdminTab.FEEDBACK -> store.can("feedback")
-                AdminTab.POPUPS -> store.can("popups") || store.can("ads") || store.can("premium")
-                AdminTab.SYSTEM -> store.isAdmin
-            }
-        }
+        val pages = AdminPage.entries.filter { it.allowed(store) }
         Box(Modifier.align(Alignment.TopCenter)) {
         // Header: black fade (no bar), big page title, and one liquid-glass capsule with the actions.
         Row(
@@ -519,19 +435,22 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
                 .onSizeChanged { topBarHeight = with(density) { it.height.toDp() } + 4.dp }
                 .background(Brush.verticalGradient(listOf(Color.Black, Color.Black.copy(alpha = 0.92f), Color.Black.copy(alpha = 0f))))
                 .statusBarsPadding()
-                .padding(start = 20.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
+                .padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                Modifier.size(48.dp).glassBubble(RoundedCornerShape(17.dp)).clickable { menuOpen = true },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = AdminColors.Text, modifier = Modifier.size(23.dp)) }
+            Spacer(Modifier.width(13.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    LogoMark(20)
-                    Spacer(Modifier.width(8.dp))
                     Text(
                         if (store.isAdmin) "CINEDOR · ADMIN" else "CINEDOR · MODERATOR",
-                        color = AdminColors.Muted, fontWeight = FontWeight.Bold, fontSize = 10.5.sp, letterSpacing = 1.8.sp
+                        color = AdminColors.Muted, fontWeight = FontWeight.Bold, fontSize = 10.sp, letterSpacing = 1.6.sp, maxLines = 1
                     )
                 }
-                Text(tab.label, color = AdminColors.Text, fontWeight = FontWeight.Black, fontSize = 30.sp)
+                Text(tab.label, color = AdminColors.Text, fontWeight = FontWeight.Black, fontSize = 25.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Row(
                 Modifier.liquidGlass(RoundedCornerShape(50)).padding(horizontal = 4.dp, vertical = 2.dp),
@@ -552,13 +471,17 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
                 }
                 Box(Modifier.width(1.dp).height(18.dp).background(AdminColors.Line))
                 HeaderIcon(Icons.Rounded.Refresh, "Reload") { load() }
-                Box(Modifier.width(1.dp).height(18.dp).background(AdminColors.Line))
-                HeaderIcon(Icons.Rounded.Logout, "Log out") { confirmLogout = true }
             }
         }
 
         }
-        Box(Modifier.align(Alignment.BottomCenter)) { AdminBottomBar(tab, tabs) { tab = it } }
+        AdminMenu(
+            open = menuOpen, current = tab, pages = pages, config = cs.config.also { cs.tick },
+            who = store.displayName.ifBlank { store.email.substringBefore('@') }.ifBlank { "Admin" }, isAdmin = store.isAdmin,
+            onPick = { tab = it; menuOpen = false },
+            onLogout = { menuOpen = false; confirmLogout = true },
+            onClose = { menuOpen = false }
+        )
     }
     }
 
@@ -568,7 +491,7 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
             onSend = { e ->
                 inboxOpen = false
                 openEntry = NewEntry(e.toPoster(), e.server.coerceAtLeast(1))
-                tab = AdminTab.NEW
+                tab = AdminPage.NEW
             }
         )
     }
@@ -640,7 +563,7 @@ private fun SlideUp(visible: Boolean, modifier: Modifier = Modifier, content: @C
 // =============================================================== dashboard
 
 @Composable
-private fun DashboardScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, cloud: CloudAdmin, onGo: (AdminTab) -> Unit) {
+private fun DashboardScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, onGo: (AdminPage) -> Unit) {
     val dashContext = LocalContext.current
     // The last numbers that loaded show at once, then refresh (no more dashes when GitHub is slow).
     var release by remember { mutableStateOf<ReleaseInfo?>(CinedorReleases.cached(dashContext)) }
@@ -706,22 +629,14 @@ private fun DashboardScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, 
 
         // ---- Quick actions: round liquid-glass buttons
         val actions = listOf(
-            Triple(Icons.Rounded.NotificationsActive, "Notify", AdminTab.NOTIFY),
-            Triple(Icons.Rounded.Star, "New", AdminTab.NEW),
-            Triple(Icons.Rounded.Widgets, "Popups", AdminTab.POPUPS),
-            Triple(Icons.Rounded.Feedback, "Feedback", AdminTab.FEEDBACK),
-            Triple(Icons.Rounded.Build, "Maintain", AdminTab.SYSTEM),
-            Triple(Icons.Rounded.Settings, "System", AdminTab.SYSTEM)
-        ).filter { (_, _, target) ->
-            when (target) {
-                AdminTab.NOTIFY -> store.can("notify")
-                AdminTab.FEEDBACK -> store.can("feedback")
-                AdminTab.POPUPS -> store.can("popups") || store.can("premium") || store.can("ads")
-                AdminTab.SYSTEM -> store.isAdmin
-                AdminTab.DASHBOARD -> true
-                AdminTab.NEW -> store.can("notify") || store.can("popups")
-            }
-        }
+            Triple(Icons.Rounded.NotificationsActive, "Notify", AdminPage.NOTIFY),
+            Triple(Icons.Rounded.Star, "New", AdminPage.NEW),
+            Triple(Icons.Rounded.Campaign, "Ads", AdminPage.ADS),
+            Triple(Icons.Rounded.WorkspacePremium, "Premium", AdminPage.PREMIUM),
+            Triple(Icons.Rounded.LiveTv, "Live TV", AdminPage.TV),
+            Triple(Icons.Rounded.Dns, "Servers", AdminPage.SERVERS),
+            Triple(Icons.Rounded.Build, "Maintain", AdminPage.CONTROL)
+        ).filter { it.third.allowed(store) }
         if (actions.isNotEmpty()) {
             Overline("Quick actions")
             Row(
@@ -740,20 +655,33 @@ private fun DashboardScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, 
             }
         }
 
-        // ---- Metrics
-        Overline("Today")
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MetricCard("Downloads today", dl?.today?.toString() ?: "—", AdminColors.Green, Icons.Rounded.Today, Modifier.weight(1f))
-            MetricCard("Active popups", if (cs.config == null) "—" else cs.enabledCount().toString(), Color(0xFFF5C451), Icons.Rounded.Widgets, Modifier.weight(1f))
+        // ---- Overview: every number opens its page
+        Overline("Overview")
+        fun onOff(key: String) = when {
+            cs.config == null -> "—"
+            cs.config?.optJSONObject(key)?.optBoolean("enabled", false) == true -> "ON"
+            else -> "OFF"
         }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MetricCard("Notifications sent", history.length().toString(), AdminColors.RedBright, Icons.Rounded.Notifications, Modifier.weight(1f))
-            MetricCard("Pinned titles", (cs.config?.optJSONArray("pinned")?.length() ?: 0).toString(), Color(0xFF8B5CF6), Icons.Rounded.PushPin, Modifier.weight(1f))
+        val cards = listOf(
+            Stat("Downloads today", dl?.today?.toString() ?: "—", AdminColors.Green, Icons.Rounded.Today, null),
+            Stat("Notifications sent", history.length().toString(), AdminColors.RedBright, Icons.Rounded.Notifications, AdminPage.NOTIFY),
+            Stat("Active popups", if (cs.config == null) "—" else cs.enabledCount().toString(), Color(0xFFF5C451), Icons.Rounded.Widgets, AdminPage.POPUPS),
+            Stat("Pinned titles", (cs.config?.optJSONArray("pinned")?.length() ?: 0).toString(), Color(0xFF8B5CF6), Icons.Rounded.PushPin, AdminPage.NEW),
+            Stat("Poster link", onOff("posterLink"), Color(0xFF3B82F6), Icons.Rounded.Link, AdminPage.LINKS),
+            Stat("Login system", onOff("login"), Color(0xFF2DD4BF), Icons.Rounded.ManageAccounts, AdminPage.LOGIN)
+        ).filter { it.page?.allowed(store) != false }
+        cards.chunked(2).forEach { pair ->
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { MetricCard(it, Modifier.weight(1f), onGo) }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
         }
-
-        // Users: countries & phones
-        if (store.can("users")) UsersSection(cloud)
+        if (AdminPage.USERS.allowed(store)) {
+            Spacer(Modifier.height(5.dp))
+            Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().solidGlass(RoundedCornerShape(24.dp))) {
+                ListRow(AdminPage.USERS.icon, "Users", "Countries, phones and app versions", AdminPage.USERS.tint) { onGo(AdminPage.USERS) }
+            }
+        }
 
         // ---- System, as one grouped glass list
         Overline("System")
@@ -762,7 +690,7 @@ private fun DashboardScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, 
                 Icons.Rounded.CheckCircle, "App settings",
                 if (cs.config != null) "Saved in Firebase · ready" else cs.error.ifBlank { "Loading…" },
                 if (cs.config != null) AdminColors.Green else AdminColors.Muted
-            ) { if (store.isAdmin) onGo(AdminTab.SYSTEM) }
+            ) { if (store.isAdmin) onGo(AdminPage.SETTINGS) }
             ListDivider()
             ListRow(
                 if (workerOnline == true) Icons.Rounded.CloudDone else Icons.Rounded.Notifications,
@@ -770,16 +698,16 @@ private fun DashboardScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, 
                 when (workerOnline) {
                     true -> "Online · send from this app"
                     false -> "Server not reachable"
-                    null -> "Not set up · System › Advanced"
+                    null -> "Not set up · Menu › Settings"
                 },
                 if (workerOnline == true) AdminColors.Green else AdminColors.Muted
-            ) { if (store.can("notify")) onGo(AdminTab.NOTIFY) }
+            ) { if (store.can("notify")) onGo(AdminPage.NOTIFY) }
             ListDivider()
             ListRow(
                 Icons.Rounded.Build, "Maintenance",
                 if (maintenance) "ON · the app shows the maintenance screen" else "Off · app is live",
                 if (maintenance) Color(0xFFFB923C) else AdminColors.Green
-            ) { if (store.isAdmin) onGo(AdminTab.SYSTEM) }
+            ) { if (store.isAdmin) onGo(AdminPage.CONTROL) }
         }
 
         // ---- Recent notifications as a poster strip
@@ -845,28 +773,27 @@ private fun MiniStat(label: String, value: String, modifier: Modifier) {
     }
 }
 
-/** A number on black glass with a thin coloured light line at the bottom. */
+private class Stat(val label: String, val value: String, val accent: Color, val icon: ImageVector, val page: AdminPage?)
+
+/** A number on black glass: its colour lights the top corner, a tap opens its page. */
 @Composable
-private fun MetricCard(label: String, value: String, accent: Color, icon: ImageVector, modifier: Modifier) {
+private fun MetricCard(s: Stat, modifier: Modifier, onGo: (AdminPage) -> Unit) {
     Column(
         modifier
-            .solidGlass(RoundedCornerShape(24.dp))
+            .solidGlass(RoundedCornerShape(26.dp))
             .drawBehind {
-                drawRect(
-                    Brush.horizontalGradient(listOf(Color.Transparent, accent.copy(alpha = 0.9f), Color.Transparent)),
-                    topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - 3.dp.toPx()),
-                    size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx())
-                )
+                val corner = androidx.compose.ui.geometry.Offset(size.width, 0f)
+                val r = size.height * 0.62f
+                drawCircle(Brush.radialGradient(listOf(s.accent.copy(alpha = 0.34f), s.accent.copy(alpha = 0.10f)), corner, r), r, corner)
+                drawCircle(s.accent.copy(alpha = 0.35f), r, corner, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
             }
+            .then(if (s.page != null) Modifier.clickable { onGo(s.page) } else Modifier)
             .padding(16.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(label, color = AdminColors.Muted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(value, color = AdminColors.Text, fontWeight = FontWeight.Black, fontSize = 28.sp, maxLines = 1)
+        IconBadge(s.icon, s.accent, 38.dp)
+        Spacer(Modifier.height(14.dp))
+        Text(s.value, color = AdminColors.Text, fontWeight = FontWeight.Black, fontSize = 27.sp, maxLines = 1)
+        Text(s.label, color = AdminColors.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1512,10 +1439,10 @@ private val POPUPS = listOf(
 )
 
 @Composable
-private fun PopupsScreen(cs: ConfigState, store: AdminStore, team: TeamAdmin) {
+private fun PopupsScreen(page: AdminPage, cs: ConfigState, store: AdminStore, team: TeamAdmin, onGo: (AdminPage) -> Unit) {
     var open by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(bottom = 100.dp)) {
-        SectionTitle("Premium · Popups · Ads", if (cs.ref == "new") "First time: tap one, turn it on, then Publish" else "Premium plans are first · tap one to edit, then Publish")
+        SectionTitle("", if (cs.ref == "new") "First time: tap one, turn it on, then Publish" else page.hint)
         when {
             cs.config == null && cs.loading -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = AdminColors.Red, strokeWidth = 2.dp)
@@ -1536,13 +1463,30 @@ private fun PopupsScreen(cs: ConfigState, store: AdminStore, team: TeamAdmin) {
                         def.fields.forEach { f -> PopupField(obj, f) { cs.changed() } }
                     }
                 }
-                // Premium plans first, so it is easy to find.
-                if (store.can("popups") || store.can("premium")) POPUPS.filter { it.key == "premiumSystem" }.forEach { PopupCard(it) }
-                if (store.can("premium")) PremiumCodesSection(team)
-                if (store.can("ads")) SponsoredEditor(cs.section("sponsored")) { cs.changed() }
-                if (store.can("ads")) AdsEditor(cs.section("ads")) { cs.changed() }
-                if (store.can("popups")) UpdatePageCard(cs.section("")) { cs.changed() }
-                if (store.can("popups")) POPUPS.filter { it.key != "premiumSystem" }.forEach { PopupCard(it) }
+                when (page) {
+                    AdminPage.PREMIUM -> {
+                        POPUPS.filter { it.key == "premiumSystem" }.forEach { PopupCard(it) }
+                        if (store.can("premium")) PremiumCodesSection(team)
+                        if (store.can("popups")) POPUPS.filter { it.key == "premium" }.forEach { PopupCard(it) }
+                    }
+                    AdminPage.ADS -> {
+                        SponsoredEditor(cs.section("sponsored")) { cs.changed() }
+                        AdsEditor(cs.section("ads")) { cs.changed() }
+                    }
+                    AdminPage.LINKS -> {
+                        PosterDirectLinkCard(cs.section("posterLink")) { cs.changed() }
+                        if (AdminPage.NEW.allowed(store)) GlassCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth()) {
+                            Text("One poster's own link", color = AdminColors.Text, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                            Text("Open New uploads, find the title and tap Edit. The link you write there is only for that poster.", color = AdminColors.Muted, fontSize = 12.sp)
+                            Spacer(Modifier.height(12.dp))
+                            SecondaryButton("Pick a title", Modifier.fillMaxWidth(), icon = Icons.Rounded.Search) { onGo(AdminPage.NEW) }
+                        }
+                    }
+                    else -> {
+                        POPUPS.filter { it.key != "premiumSystem" && it.key != "premium" }.forEach { PopupCard(it) }
+                        UpdatePageCard(cs.section("")) { cs.changed() }
+                    }
+                }
             }
         }
     }
@@ -1582,23 +1526,23 @@ private fun PopupField(obj: JSONObject, f: PField, onChanged: () -> Unit) {
 // =============================================================== system
 
 @Composable
-private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, team: TeamAdmin, onLogout: () -> Unit) {
+private fun SystemScreen(page: AdminPage, store: AdminStore, api: WorkerApi, cs: ConfigState, team: TeamAdmin, onLogout: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(bottom = 100.dp)) {
-        SectionTitle("App control")
+        if (page.hint.isNotBlank()) SectionTitle("", page.hint)
         if (cs.config != null) {
             androidx.compose.runtime.key(cs.tick) {
                 val m = cs.section("maintenance")
                 var mOn by remember { mutableStateOf(m.optBoolean("enabled")) }
                 var mMsg by remember { mutableStateOf(m.optString("message")) }
-                SheetCard(Icons.Rounded.Build, Color(0xFFFB923C), "Maintenance mode", "Blocks the app with a message", trailing = { StatusChip(mOn) }) {
+                if (page == AdminPage.CONTROL) SheetCard(Icons.Rounded.Build, Color(0xFFFB923C), "Maintenance mode", "Blocks the app with a message", trailing = { StatusChip(mOn) }) {
                     ToggleRow("Turn on maintenance", null, mOn) { mOn = it; m.put("enabled", it); cs.changed() }
                     AdminField("Message", mMsg, { mMsg = it; m.put("message", it); cs.changed() }, singleLine = false)
                 }
                 val root = cs.section("")
                 var minVer by remember { mutableStateOf(root.optInt("minVersionCode", 0).toString()) }
-                SheetCard(Icons.Rounded.SystemUpdate, Color(0xFF60A5FA), "Force update", "Phones below this build must update (0 = off)") {
+                if (page == AdminPage.CONTROL) SheetCard(Icons.Rounded.SystemUpdate, Color(0xFF60A5FA), "Force update", "Phones below this build must update (0 = off)") {
                     AdminField("Minimum build number", minVer, {
                         minVer = it.filter { c -> c.isDigit() }
                         root.put("minVersionCode", minVer.toIntOrNull() ?: 0)
@@ -1607,13 +1551,12 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                 }
                 // Server 2: link of the extra content worker (worker/server2-worker.js)
                 var s2 by remember { mutableStateOf(root.optString("server2Url", "")) }
-                SectionTitle("Website", "cinedor.netlify.app")
-                WebsiteCard(store, cs)
-                SectionTitle("Content")
+                if (page == AdminPage.CONTROL) SectionTitle("Website", "cinedor.netlify.app")
+                if (page == AdminPage.CONTROL) WebsiteCard(store, cs)
                 // Server 1: the Cinedor API on PHP hosting (cinedor-api-php folder). Tried before the Cloudflare worker.
                 var s1 by remember { mutableStateOf(root.optString("server1Url", "")) }
                 var s1Key by remember { mutableStateOf(root.optString("server1Key", "")) }
-                SheetCard(Icons.Rounded.Dns, Color(0xFF60A5FA), "Server 1 (Cinedor API)", "Your Cinedor API link (PHP hosting), e.g. https://api.yoursite.com. Empty = the old Cloudflare worker only") {
+                if (page == AdminPage.SERVERS) SheetCard(Icons.Rounded.Dns, Color(0xFF60A5FA), "Server 1 (Cinedor API)", "Your Cinedor API link (PHP hosting), e.g. https://api.yoursite.com. Empty = the old Cloudflare worker only") {
                     AdminField("https://api.yoursite.com", s1, {
                         s1 = it.trim()
                         root.put("server1Url", s1)
@@ -1628,7 +1571,7 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                 // Cinedor API (the worker with the control panel at /admin): Cinedor 2-5 go through it first.
                 var apiUrl by remember { mutableStateOf(root.optString("apiUrl", "")) }
                 var apiKey by remember { mutableStateOf(root.optString("apiKey", "")) }
-                SheetCard(Icons.Rounded.Dns, Color(0xFFE50914), "Cinedor API", "The app asks Cinedor 2, 3, 4 and 5 through this API (servers' own links stay as backups). Empty = off.") {
+                if (page == AdminPage.SERVERS) SheetCard(Icons.Rounded.Dns, Color(0xFFE50914), "Cinedor API", "The app asks Cinedor 2, 3, 4 and 5 through this API (servers' own links stay as backups). Empty = off.") {
                     AdminField("https://….workers.dev", apiUrl, {
                         apiUrl = it.trim()
                         root.put("apiUrl", apiUrl)
@@ -1640,7 +1583,7 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                         cs.changed()
                     }, password = true)
                 }
-                SheetCard(Icons.Rounded.Dns, Color(0xFF34D399), "Server 2", "Worker links, separated by commas — the first is used, the rest are backups") {
+                if (page == AdminPage.SERVERS) SheetCard(Icons.Rounded.Dns, Color(0xFF34D399), "Server 2", "Worker links, separated by commas — the first is used, the rest are backups") {
                     AdminField("https://main.workers.dev, https://backup.workers.dev", s2, {
                         s2 = it.trim()
                         root.put("server2Url", s2)
@@ -1653,7 +1596,7 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                 var s3 by remember { mutableStateOf(root.optString("server3Url", "")) }
                 var s4 by remember { mutableStateOf(root.optString("server4Url", "")) }
                 var s5 by remember { mutableStateOf(root.optString("server5Url", "")) }
-                SheetCard(Icons.Rounded.Dns, Color(0xFFF59E0B), "More servers", "Turn a server off to hide all of its titles and links on every phone. Tap Publish after changing.") {
+                if (page == AdminPage.SERVERS) SheetCard(Icons.Rounded.Dns, Color(0xFFF59E0B), "More servers", "Turn a server off to hide all of its titles and links on every phone. Tap Publish after changing.") {
                     listOf(
                         Triple("server3", "Cinedor 4 (MovieNest)", true),
                         Triple("server4", "Cinedor 3 (bdhdmusic23)", false),
@@ -1685,7 +1628,7 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                 }
                 // Live TV: link of an .m3u playlist that replaces the channel list inside the app
                 var tvUrl by remember { mutableStateOf(root.optString("tvPlaylistUrl", "")) }
-                SheetCard(Icons.Rounded.LiveTv, Color(0xFFF87171), "Live TV playlist", ".m3u playlist link (leave empty = channels inside the app)") {
+                if (page == AdminPage.TV) SheetCard(Icons.Rounded.LiveTv, Color(0xFFF87171), "Live TV playlist", ".m3u playlist link (leave empty = channels inside the app)") {
                     AdminField("https://…/channels.m3u", tvUrl, {
                         tvUrl = it.trim()
                         root.put("tvPlaylistUrl", tvUrl)
@@ -1701,7 +1644,7 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                 var chGroup by remember { mutableStateOf("") }
                 var chReferer by remember { mutableStateOf("") }
                 var chAgent by remember { mutableStateOf("") }
-                SheetCard(Icons.Rounded.LiveTv, Color(0xFFEF4444), "Custom TV channels", "Add any channel with its stream link (.m3u8). It shows first in the app's TV tab.") {
+                if (page == AdminPage.TV) SheetCard(Icons.Rounded.LiveTv, Color(0xFFEF4444), "Custom TV channels", "Add any channel with its stream link (.m3u8). It shows first in the app's TV tab.") {
                     for (i in 0 until chArr.length()) {
                         val o = chArr.optJSONObject(i) ?: continue
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1743,13 +1686,13 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                     }
                 }
                 // Every channel of the app's TV tab with its link and logo: edit or hide any of them.
-                SheetCard(Icons.Rounded.LiveTv, Color(0xFFF59E0B), "All TV channels", "See every channel with its link and logo. Edit a link or logo, rename, or hide it.") {
+                if (page == AdminPage.TV) SheetCard(Icons.Rounded.LiveTv, Color(0xFFF59E0B), "All TV channels", "See every channel with its link and logo. Edit a link or logo, rename, or hide it.") {
                     TvChannelsEditor(root) { cs.changed() }
                 }
                 // Every app section: on = shown in the app, off = hidden on every phone.
                 val sections = cs.section("sections")
                 var secTick by remember { mutableIntStateOf(0) }
-                SheetCard(Icons.Rounded.Dashboard, Color(0xFF6366F1), "App sections", "Turn a section off to hide it on every phone. Tap Publish after changing.") {
+                if (page == AdminPage.SECTIONS) SheetCard(Icons.Rounded.Dashboard, Color(0xFF6366F1), "App sections", "Turn a section off to hide it on every phone. Tap Publish after changing.") {
                     listOf(
                         "explore" to "Explore tab (search)",
                         "tv" to "Live TV tab",
@@ -1786,15 +1729,14 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                 var muCover by remember { mutableStateOf("") }
                 // Subtitles from OpenSubtitles.com for videos that have none (then AI translates them).
                 var osKey by remember { mutableStateOf(root.optString("openSubtitlesKey", "")) }
-                SheetCard(Icons.Rounded.ClosedCaption, Color(0xFF38BDF8), "Online subtitles", if (osKey.isBlank()) "Off · add a free key to turn on" else "On · finds subtitles for videos without them") {
+                if (page == AdminPage.SERVERS) SheetCard(Icons.Rounded.ClosedCaption, Color(0xFF38BDF8), "Online subtitles", if (osKey.isBlank()) "Off · add a free key to turn on" else "On · finds subtitles for videos without them") {
                     AdminField("OpenSubtitles API key", osKey, { osKey = it.trim(); root.put("openSubtitlesKey", osKey); cs.changed() })
                     Text(
                         "Free key: opensubtitles.com → sign up → open your profile → API consumers → New consumer → copy the API key. When a video has no subtitle, AI Translate finds one (Bangla first, else English) and translates it. Each phone can download a few subtitles a day for free.",
                         color = AdminColors.Muted, fontSize = 11.5.sp
                     )
                 }
-                SectionTitle("Music")
-                SheetCard(Icons.Rounded.MusicNote, Color(0xFFE11D48), "Music songs", "Add your own songs (direct MP3 / stream link). They show first in the app's Music.") {
+                if (page == AdminPage.MUSIC) SheetCard(Icons.Rounded.MusicNote, Color(0xFFE11D48), "Music songs", "Add your own songs (direct MP3 / stream link). They show first in the app's Music.") {
                     for (i in 0 until muArr.length()) {
                         val o = muArr.optJSONObject(i) ?: continue
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1835,7 +1777,7 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                 val plArr = remember(cs.tick, plTick) { root.optJSONArray("musicPlaylists") ?: JSONArray().also { root.put("musicPlaylists", it) } }
                 var plTitle by remember { mutableStateOf("") }
                 var plLink by remember { mutableStateOf("") }
-                SheetCard(Icons.Rounded.SmartDisplay, Color(0xFFFF0033), "YouTube Music", "Every song on YouTube in the app's Music, played with YouTube's own player.") {
+                if (page == AdminPage.MUSIC) SheetCard(Icons.Rounded.SmartDisplay, Color(0xFFFF0033), "YouTube Music", "Every song on YouTube in the app's Music, played with YouTube's own player.") {
                     AdminField("YouTube Data API key", ytKey, { ytKey = it.trim(); root.put("youtubeApiKey", ytKey); cs.changed() })
                     Text(
                         "Free key: console.cloud.google.com → new project → enable \"YouTube Data API v3\" → Credentials → Create API key. With the key the app shows top songs (Bangladesh, India…) and can search any song. Without a key only the playlists below play.",
@@ -1877,8 +1819,7 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                 var tgGroup by remember { mutableStateOf(social.optString("telegramGroup", "https://t.me/+ZugC8jtFLA40NDQ1")) }
                 var fbPage by remember { mutableStateOf(social.optString("facebookPage", "https://www.facebook.com/share/14xMMKwGXhN/")) }
                 var fbGroup by remember { mutableStateOf(social.optString("facebookGroup", "https://www.facebook.com/share/g/1HLZR9KBGH/")) }
-                SectionTitle("Brand")
-                SheetCard(Icons.Rounded.Groups, Color(0xFF229ED9), "Community links", "Shown in the app's About page (empty = built-in link)") {
+                if (page == AdminPage.BRAND) SheetCard(Icons.Rounded.Groups, Color(0xFF229ED9), "Community links", "Shown in the app's About page (empty = built-in link)") {
                     AdminField("Telegram channel link", tgChannel, { tgChannel = it.trim(); social.put("telegram", tgChannel); cs.changed() })
                     AdminField("Telegram group link", tgGroup, { tgGroup = it.trim(); social.put("telegramGroup", tgGroup); cs.changed() })
                     AdminField("Facebook page link", fbPage, { fbPage = it.trim(); social.put("facebookPage", fbPage); cs.changed() })
@@ -1893,8 +1834,7 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                 var loginPhones by remember { mutableStateOf(login.optInt("phones", 2).toString()) }
                 var loginClient by remember { mutableStateOf(login.optString("googleClientId")) }
                 val clientOk = loginClient.endsWith(".apps.googleusercontent.com")
-                SectionTitle("Accounts")
-                SheetCard(Icons.Rounded.ManageAccounts, Color(0xFF34D399), "Login system", "Sign-in on the Me page. The app always works without it.", trailing = { StatusChip(loginOn) }) {
+                if (page == AdminPage.LOGIN) SheetCard(Icons.Rounded.ManageAccounts, Color(0xFF34D399), "Login system", "Sign-in on the Me page. The app always works without it.", trailing = { StatusChip(loginOn) }) {
                     ToggleRow("Login system", "Off hides sign-in. Saved lists are kept.", loginOn) { loginOn = it; login.put("enabled", it); cs.changed() }
                     ToggleRow("Google login", if (clientOk) null else "Needs the Web client ID below", loginGoogle) { loginGoogle = it; login.put("google", it); cs.changed() }
                     ToggleRow("Email login", null, loginEmail) { loginEmail = it; login.put("email", it); cs.changed() }
@@ -1910,7 +1850,7 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                 var voiceOn by remember { mutableStateOf(voice.optBoolean("enabled", true)) }
                 var voiceText by remember { mutableStateOf(voice.optString("text", "This video is downloaded from Cinedor.vercel.app")) }
                 var voiceMp3 by remember { mutableStateOf(voice.optString("audioUrl", "")) }
-                SheetCard(Icons.Rounded.RecordVoiceOver, Color(0xFFE11D48), "Cinedor voice", "Said once when a movie or episode starts (not on Live TV)") {
+                if (page == AdminPage.BRAND) SheetCard(Icons.Rounded.RecordVoiceOver, Color(0xFFE11D48), "Cinedor voice", "Said once when a movie or episode starts (not on Live TV)") {
                     ToggleRow("Voice on", null, checked = voiceOn, onChange = { voiceOn = it; voice.put("enabled", it); cs.changed() })
                     AdminField("What it says (English)", voiceText, { voiceText = it.take(160); voice.put("text", voiceText.trim()); cs.changed() })
                     AdminField("MP3 link (optional, sounds most real)", voiceMp3, { voiceMp3 = it.trim(); voice.put("audioUrl", voiceMp3); cs.changed() })
@@ -1920,14 +1860,13 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                     )
                 }
             }
-        } else {
+        } else if (page != AdminPage.TEAM && page != AdminPage.SETTINGS) {
             GlassCard(Modifier.padding(16.dp).fillMaxWidth()) {
                 Text(if (cs.loading) "Loading settings…" else cs.error, color = AdminColors.Muted)
             }
         }
 
-        SectionTitle("Advanced")
-        SheetCard(Icons.Rounded.Settings, Color(0xFF94A3B8), "Notification server", "Cloudflare Worker for pushes and poster uploads") {
+        if (page == AdminPage.SETTINGS) SheetCard(Icons.Rounded.Settings, Color(0xFF94A3B8), "Notification server", "Cloudflare Worker for pushes and poster uploads") {
             ConnectionFields(store)
             Spacer(Modifier.height(10.dp))
             SecondaryButton("Test notification server", Modifier.fillMaxWidth(), icon = Icons.Rounded.CloudDone) {
@@ -1938,10 +1877,10 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
             }
         }
 
-        if (store.isAdmin) TeamSection(team)
+        if (page == AdminPage.TEAM && store.isAdmin) TeamSection(team)
 
-        SectionTitle("Account")
-        GlassCard(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
+        if (page == AdminPage.SETTINGS) SectionTitle("Account")
+        if (page == AdminPage.SETTINGS) GlassCard(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LogoMark(44)
                 Spacer(Modifier.width(12.dp))
@@ -2177,7 +2116,7 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
     fun askNotify(e: NewEntry) {
         if (!store.can("notify")) return
         if (store.workerUrl.isBlank()) {
-            Toast.makeText(context, "Set the notification server in System › Advanced first", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Set the notification server in Menu › Settings first", Toast.LENGTH_LONG).show()
             return
         }
         selected = e
