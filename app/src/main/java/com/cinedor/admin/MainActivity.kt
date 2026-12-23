@@ -107,6 +107,7 @@ import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -1765,7 +1766,8 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                         "continueWatching" to "Continue Watching (Home)",
                         "newUploads" to "New uploads row (Home)",
                         "banglaLatest" to "Latest Bangla & Dubbed row (Home)",
-                        "sports" to "Live sports row (Home)"
+                        "sports" to "Live sports row (Home)",
+                        "snow" to "Winter snow (Home)"
                     ).forEach { (key, label) ->
                         val on = remember(secTick, cs.tick) { sections.optBoolean(key, true) }
                         ToggleRow(label, null, checked = on, onChange = {
@@ -1881,6 +1883,27 @@ private fun SystemScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, tea
                     AdminField("Telegram group link", tgGroup, { tgGroup = it.trim(); social.put("telegramGroup", tgGroup); cs.changed() })
                     AdminField("Facebook page link", fbPage, { fbPage = it.trim(); social.put("facebookPage", fbPage); cs.changed() })
                     AdminField("Facebook group link", fbGroup, { fbGroup = it.trim(); social.put("facebookGroup", fbGroup); cs.changed() })
+                }
+                // Accounts in the phone app (Google / email). Off = the app works as before, nobody loses anything.
+                val login = cs.section("login")
+                var loginOn by remember { mutableStateOf(login.optBoolean("enabled", false)) }
+                var loginGoogle by remember { mutableStateOf(login.optBoolean("google", true)) }
+                var loginEmail by remember { mutableStateOf(login.optBoolean("email", true)) }
+                var loginNew by remember { mutableStateOf(login.optBoolean("signup", true)) }
+                var loginPhones by remember { mutableStateOf(login.optInt("phones", 2).toString()) }
+                var loginClient by remember { mutableStateOf(login.optString("googleClientId")) }
+                val clientOk = loginClient.endsWith(".apps.googleusercontent.com")
+                SectionTitle("Accounts")
+                SheetCard(Icons.Rounded.ManageAccounts, Color(0xFF34D399), "Login system", "Sign-in on the Me page. The app always works without it.", trailing = { StatusChip(loginOn) }) {
+                    ToggleRow("Login system", "Off hides sign-in. Saved lists are kept.", loginOn) { loginOn = it; login.put("enabled", it); cs.changed() }
+                    ToggleRow("Google login", if (clientOk) null else "Needs the Web client ID below", loginGoogle) { loginGoogle = it; login.put("google", it); cs.changed() }
+                    ToggleRow("Email login", null, loginEmail) { loginEmail = it; login.put("email", it); cs.changed() }
+                    ToggleRow("New accounts", "Off = only people who already have an account can sign in", loginNew) { loginNew = it; login.put("signup", it); cs.changed() }
+                    AdminField("Phones per account (1 to 10)", loginPhones, {
+                        loginPhones = it.filter { c -> c.isDigit() }.take(2)
+                        login.put("phones", (loginPhones.toIntOrNull() ?: 2).coerceIn(1, 10)); cs.changed()
+                    }, number = true)
+                    AdminField("Google Web client ID (….apps.googleusercontent.com)", loginClient, { loginClient = it.trim(); login.put("googleClientId", loginClient); cs.changed() })
                 }
                 // The short English line Cinedor says when a video starts.
                 val voice = cs.section("voiceIntro")

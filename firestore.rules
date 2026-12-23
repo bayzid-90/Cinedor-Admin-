@@ -137,6 +137,60 @@ service cloud.firestore {
       allow read, list, delete: if isAdmin();
     }
 
+    // ------------------------------------------------------------ Cinedor accounts (sign-in)
+    // Only real sign-ins (Google or email), never the app's anonymous one, and only their own documents.
+    function owns(uid) {
+      return request.auth != null && request.auth.uid == uid
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+    function goodProfile(d) {
+      return d.name is string && d.name.size() > 0 && d.name.size() <= 24
+        && d.googlePhoto is string && d.googlePhoto.size() <= 1000
+        && d.photo in ['google', 'custom', 'none']
+        && d.photoAt is int && d.seenAt is int && d.dataAt is int
+        && d.devices is map && d.devices.size() <= 12;
+    }
+
+    // Profile: name, photo, user number and phones. The user can't change the number, the email or "blocked".
+    match /users/{uid} {
+      allow read: if owns(uid) || isAdmin() || hasPerm('users');
+      allow create: if owns(uid) && goodProfile(request.resource.data)
+        && request.resource.data.keys().hasOnly(['name', 'email', 'provider', 'number', 'googlePhoto', 'photo', 'photoAt', 'devices', 'createdAt', 'seenAt', 'dataAt'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.provider in ['google', 'email']
+        && request.resource.data.number.matches('[0-9]{6}')
+        && getAfter(/databases/$(database)/documents/userIds/$(request.resource.data.number)).data.uid == uid;
+      allow update: if isAdmin() || (owns(uid)
+        && resource.data.get('blocked', false) != true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'googlePhoto', 'photo', 'photoAt', 'devices', 'seenAt', 'dataAt'])
+        && goodProfile(request.resource.data));
+      allow delete: if owns(uid) || isAdmin();
+    }
+
+    // User number -> account. Made together with the profile, one per account.
+    match /userIds/{number} {
+      allow read: if isAdmin() || hasPerm('users');
+      allow create: if number.matches('[0-9]{6}')
+        && request.resource.data.keys().hasOnly(['uid'])
+        && owns(request.resource.data.uid)
+        && !exists(/databases/$(database)/documents/users/$(request.resource.data.uid))
+        && getAfter(/databases/$(database)/documents/users/$(request.resource.data.uid)).data.number == number;
+      allow delete: if isAdmin() || (owns(resource.data.uid)
+        && !existsAfter(/databases/$(database)/documents/users/$(resource.data.uid)));
+    }
+
+    // My List, watch progress and settings (zipped), and the user's own photo. Private to the user.
+    match /userData/{uid} {
+      allow read, delete: if owns(uid);
+      allow create, update: if owns(uid) && request.resource.data.keys().hasOnly(['z', 'at'])
+        && request.resource.data.z is string && request.resource.data.z.size() < 900000;
+    }
+    match /userPhotos/{uid} {
+      allow read, delete: if owns(uid);
+      allow create, update: if owns(uid) && request.resource.data.keys().hasOnly(['jpg', 'at'])
+        && request.resource.data.jpg is string && request.resource.data.jpg.size() < 90000;
+    }
+
     // Everything else is closed
     match /{document=**} {
       allow read, write: if false;
