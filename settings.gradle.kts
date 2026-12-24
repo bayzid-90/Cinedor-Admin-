@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "CinedorAdmin"
 
 include(":app")
+include(":core")

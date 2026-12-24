@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Logout
@@ -85,6 +86,7 @@ enum class AdminPage(val group: String, val label: String, val hint: String, val
     CONTROL("App", "App control", "Maintenance, updates and the website", Icons.Rounded.Build, Color(0xFFFB923C)),
     SECTIONS("App", "App sections", "Off hides the section on every phone", Icons.Rounded.ToggleOn, Color(0xFF818CF8)),
     SERVERS("App", "Servers", "Where the app gets its titles from", Icons.Rounded.Dns, Color(0xFF34D399)),
+    QUALITY("App", "Quality", "What plays first and what can be downloaded", Icons.Rounded.HighQuality, Color(0xFF60A5FA)),
     TV("App", "Live TV", "Playlist, your own channels and every channel", Icons.Rounded.LiveTv, Color(0xFFF87171)),
     MUSIC("App", "Music", "Songs and YouTube playlists", Icons.Rounded.MusicNote, Color(0xFFE11D48)),
     LOGIN("App", "Login system", "Sign-in for the app's users", Icons.Rounded.ManageAccounts, Color(0xFF2DD4BF)),

@@ -393,6 +393,11 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
                 AdminPage.FEEDBACK -> FeedbackScreen(cloud, store, api)
                 AdminPage.NEW -> NewUploadsScreen(store, api, cs, repo, openEntry)
                 AdminPage.NOTIFY -> NotifyScreen(store, api, cloud, cs, repo)
+                AdminPage.QUALITY -> QualityScreen(cs.config, cs.tick) { cfg ->
+                    repo.save(cfg.toString(2))
+                    cs.dirty = false
+                    cs.tick++
+                }
                 AdminPage.USERS -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 120.dp)) { UsersSection(cloud) }
                 AdminPage.PREMIUM, AdminPage.ADS, AdminPage.LINKS, AdminPage.POPUPS ->
                     androidx.compose.runtime.key(tab) { PopupsScreen(tab, cs, store, team, onGo = { tab = it }) }
