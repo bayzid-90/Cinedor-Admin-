@@ -430,11 +430,13 @@ fun UpdatePageCard(root: JSONObject, onChanged: () -> Unit) {
 fun PremiumCodesSection(team: TeamAdmin) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var plan by remember { mutableStateOf("pro") }
     var days by remember { mutableIntStateOf(30) }
     var count by remember { mutableIntStateOf(1) }
     var note by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var made by remember { mutableStateOf<List<String>>(emptyList()) }
+    var madeName by remember { mutableStateOf("") }
     var list by remember { mutableStateOf<List<PremiumCode>?>(null) }
     var error by remember { mutableStateOf("") }
     var reload by remember { mutableIntStateOf(0) }
@@ -452,8 +454,12 @@ fun PremiumCodesSection(team: TeamAdmin) {
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text("How long", color = AdminColors.Muted, fontSize = 12.sp)
+        Text("Plan", color = AdminColors.Muted, fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+            PLANS.forEach { (wire, name) -> Chip(name, plan == wire) { plan = wire } }
+        }
+        if (plan != "lifetime") Text("How long", color = AdminColors.Muted, fontSize = 12.sp)
+        if (plan != "lifetime") Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
             listOf(7 to "7 days", 30 to "1 month", 90 to "3 months", 365 to "1 year").forEach { (d, l) ->
                 Chip(l, days == d) { days = d }
             }
@@ -467,8 +473,8 @@ fun PremiumCodesSection(team: TeamAdmin) {
         PrimaryButton("Make codes", Modifier.fillMaxWidth(), busy = busy, icon = Icons.Rounded.Add) {
             busy = true
             scope.launch {
-                runCatching { team.makeCodes(days, count, note.trim()) }
-                    .onSuccess { made = it; reload++ }
+                runCatching { team.makeCodes(plan, days, count, note.trim()) }
+                    .onSuccess { made = it; madeName = if (plan == "lifetime") "Lifetime" else "${planName(plan)}, $days days"; reload++ }
                     .onFailure { Toast.makeText(context, it.message, Toast.LENGTH_LONG).show() }
                 busy = false
             }
@@ -476,10 +482,10 @@ fun PremiumCodesSection(team: TeamAdmin) {
         if (made.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF2B1B05)).padding(12.dp)) {
-                Text("New codes · $days days", color = Color(0xFFF5C451), fontWeight = FontWeight.Bold)
+                Text("New codes · $madeName", color = Color(0xFFF5C451), fontWeight = FontWeight.Bold)
                 made.forEach { c -> Text(c, color = Color.White, fontWeight = FontWeight.Black, fontSize = 16.sp, modifier = Modifier.padding(vertical = 2.dp)) }
                 Spacer(Modifier.height(8.dp))
-                val text = "Your Cinedor Premium code (${days} days):\n" + made.joinToString("\n") + "\n\nOpen Cinedor › Me › Go Premium › enter the code."
+                val text = "Your Cinedor code ($madeName):\n" + made.joinToString("\n") + "\n\nOpen Cinedor › Me › Go Premium › enter the code."
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SecondaryButton("Copy", Modifier.weight(1f), icon = Icons.Rounded.ContentCopy) { copy(context, text) }
                     SecondaryButton("Share", Modifier.weight(1f), icon = Icons.Rounded.Share) {
@@ -497,7 +503,7 @@ fun PremiumCodesSection(team: TeamAdmin) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).clickable { copy(context, c.code) }) {
                         Text(c.code, color = AdminColors.Text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text("${c.days} days" + (if (c.note.isNotBlank()) " · ${c.note}" else ""), color = AdminColors.Muted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text((if (c.plan == "lifetime") "Lifetime" else "${planName(c.plan)} · ${c.days} days") + (if (c.note.isNotBlank()) " · ${c.note}" else ""), color = AdminColors.Muted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     StatusChip(!c.used, "Unused", "Used")
                     Box(

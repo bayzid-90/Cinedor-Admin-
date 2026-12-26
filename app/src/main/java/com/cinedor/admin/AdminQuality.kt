@@ -11,6 +11,7 @@ import com.example.data.remote.QualityPlan
 import com.example.data.remote.Server3Client
 import com.example.data.remote.Server4Client
 import com.example.data.remote.Server5Client
+import com.example.data.remote.Server6Client
 import com.example.data.remote.StreamHttp
 import com.example.data.remote.TitleVersions
 import kotlinx.coroutines.CancellationException
@@ -127,6 +128,7 @@ object QualityPlans {
             3 -> on?.optBoolean("server3", true) ?: true
             4 -> on?.optBoolean("server4", false) ?: false
             5 -> on?.optBoolean("server5", false) ?: false
+            6 -> on?.optBoolean("server6", false) ?: false
             else -> true
         }
     }
@@ -154,6 +156,7 @@ interface QualitySource {
             Server3Client.allowed = true
             Server4Client.allowed = true
             Server5Client.allowed = true
+            Server6Client.allowed = true
         }
     }
 }

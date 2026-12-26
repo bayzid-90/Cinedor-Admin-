@@ -1400,7 +1400,12 @@ private data class PField(val key: String, val type: FType, val label: String, v
 private data class PopupDef(val key: String, val title: String, val desc: String, val icon: ImageVector, val tint: Color, val fields: List<PField>)
 
 private val POPUPS = listOf(
-    PopupDef("premiumSystem", "Premium plans & quality lock", "Free = 720p max · Premium / invite = 1080p, 2K, 4K · pay plans", Icons.Rounded.WorkspacePremium, Color(0xFFFFB020), listOf(
+    PopupDef("plans", "Fan Card plans", "Basic, Pro, Pro Max and Lifetime · free users keep 1080p · for app 1.0.135 and newer", Icons.Rounded.WorkspacePremium, Color(0xFFF5C451), listOf(
+        PField("basic", FType.NUMBER, "Basic, 1 month (৳) — 25"), PField("pro", FType.NUMBER, "Pro, 1 month (৳) — 50"),
+        PField("proMax", FType.NUMBER, "Pro Max, 1 month (৳) — 80"), PField("lifetime", FType.NUMBER, "Lifetime, paid once (৳) — 499"),
+        PField("freeQuality", FType.NUMBER, "Free users can watch up to (p) — 1080")
+    )),
+    PopupDef("premiumSystem", "Old app versions: 720p lock & payment", "ON locks people with an OLD app to 720p, keep it OFF · bKash, Nagad and invite days are used by the new plans too", Icons.Rounded.WorkspacePremium, Color(0xFFFFB020), listOf(
         PField("freeMaxQuality", FType.NUMBER, "Free users can watch up to (p) — 720"),
         PField("referralDays", FType.NUMBER, "Days unlocked per invited friend — 3"),
         PField("price1m", FType.TEXT, "1 month price (৳)"), PField("price3m", FType.TEXT, "3 months price (৳)"),
@@ -1470,7 +1475,7 @@ private fun PopupsScreen(page: AdminPage, cs: ConfigState, store: AdminStore, te
                 }
                 when (page) {
                     AdminPage.PREMIUM -> {
-                        POPUPS.filter { it.key == "premiumSystem" }.forEach { PopupCard(it) }
+                        POPUPS.filter { it.key == "plans" || it.key == "premiumSystem" }.forEach { PopupCard(it) }
                         if (store.can("premium")) PremiumCodesSection(team)
                         if (store.can("popups")) POPUPS.filter { it.key == "premium" }.forEach { PopupCard(it) }
                     }
@@ -1488,7 +1493,7 @@ private fun PopupsScreen(page: AdminPage, cs: ConfigState, store: AdminStore, te
                         }
                     }
                     else -> {
-                        POPUPS.filter { it.key != "premiumSystem" && it.key != "premium" }.forEach { PopupCard(it) }
+                        POPUPS.filter { it.key != "plans" && it.key != "premiumSystem" && it.key != "premium" }.forEach { PopupCard(it) }
                         UpdatePageCard(cs.section("")) { cs.changed() }
                     }
                 }
@@ -1595,17 +1600,19 @@ private fun SystemScreen(page: AdminPage, store: AdminStore, api: WorkerApi, cs:
                         cs.changed()
                     })
                 }
-                // The other servers (shown in the app as Cinedor 3, 4 and 5): their links and an on / off switch each.
+                // The other servers (shown in the app as Cinedor 3 to 6): their links and an on / off switch each.
                 var srvTick by remember { mutableIntStateOf(0) }
                 val serversOn = remember(cs.tick) { root.optJSONObject("serversOn") ?: JSONObject().also { root.put("serversOn", it) } }
                 var s3 by remember { mutableStateOf(root.optString("server3Url", "")) }
                 var s4 by remember { mutableStateOf(root.optString("server4Url", "")) }
                 var s5 by remember { mutableStateOf(root.optString("server5Url", "")) }
+                var s6 by remember { mutableStateOf(root.optString("server6Url", "")) }
                 if (page == AdminPage.SERVERS) SheetCard(Icons.Rounded.Dns, Color(0xFFF59E0B), "More servers", "Turn a server off to hide all of its titles and links on every phone. Tap Publish after changing.") {
                     listOf(
                         Triple("server3", "Cinedor 4 (MovieNest)", true),
                         Triple("server4", "Cinedor 3 (bdhdmusic23)", false),
-                        Triple("server5", "Cinedor 5 (rtally)", false)
+                        Triple("server5", "Cinedor 5 (rtally)", false),
+                        Triple("server6", "Cinedor 6 (FilmSoo)", false)
                     ).forEach { (key, label, byDefault) ->
                         val on = remember(srvTick, cs.tick) { serversOn.optBoolean(key, byDefault) }
                         ToggleRow(label, if (on) "On" else "Off", checked = on, onChange = {
@@ -1628,6 +1635,11 @@ private fun SystemScreen(page: AdminPage, store: AdminStore, api: WorkerApi, cs:
                     AdminField("Cinedor 5 site links, comma separated (empty = built-in)", s5, {
                         s5 = it.trim()
                         root.put("server5Url", s5)
+                        cs.changed()
+                    })
+                    AdminField("Cinedor 6 site links, comma separated (empty = built-in)", s6, {
+                        s6 = it.trim()
+                        root.put("server6Url", s6)
                         cs.changed()
                     })
                 }

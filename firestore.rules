@@ -61,13 +61,27 @@ service cloud.firestore {
       allow write: if isAdmin() || hasPerm('popups') || hasPerm('ads');
     }
 
-    // Premium codes: a code works on ONE phone. The first phone that uses it owns it
-    // (usedDevice). The same phone may claim it again after reinstalling (new usedBy only).
+    // Plan codes ("plan": basic, pro, promax, lifetime; none = pro). With a Cinedor account the code belongs
+    // to that account for good. Without one it works on ONE phone: the first phone that uses it owns it
+    // (usedDevice) and may claim it again after reinstalling, or bring it to its account (new usedBy only).
     function codeDoc(code) {
       return get(/databases/$(database)/documents/codes/$(code)).data;
     }
     function codeAfter(code) {
       return getAfter(/databases/$(database)/documents/codes/$(code)).data;
+    }
+
+    function planOf(d) { return d.get('plan', 'pro'); }
+    function hasAccount() { return request.auth.token.firebase.sign_in_provider != 'anonymous'; }
+    // True when the code is on somebody's account: nobody else can take it from there.
+    function onAccount(uid) {
+      return exists(/databases/$(database)/documents/premium/$(uid))
+        && get(/databases/$(database)/documents/premium/$(uid)).data.get('account', false) == true;
+    }
+    // The same plan bought again before it ended: the new days start when the old ones stop.
+    function follows(now, old) {
+      return old != null && now.start > request.time && planOf(now) == planOf(old)
+        && now.start == old.start + duration.value(old.days, 'd');
     }
 
     match /codes/{code} {
@@ -86,21 +100,25 @@ service cloud.firestore {
         || (request.auth != null
             && resource.data.used == true
             && resource.data.get('usedDevice', '') != ''
+            && !onAccount(resource.data.usedBy)
             && request.resource.data.usedBy == request.auth.uid
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedBy']));
     }
 
-    // Premium status per install: only created together with using a code on this phone
+    // The plan of an account (or of one install without an account): only written together with using a code
     match /premium/{uid} {
       allow read: if (request.auth != null && request.auth.uid == uid) || isAdmin() || hasPerm('premium');
       allow create, update: if isAdmin() || hasPerm('premium')
         || (request.auth != null && request.auth.uid == uid
             && request.resource.data.days == codeDoc(request.resource.data.code).days
             && codeAfter(request.resource.data.code).usedBy == uid
+            // The plan is the one the code was made for, and an account's plan says that it is one.
+            && planOf(request.resource.data) == planOf(codeDoc(request.resource.data.code))
+            && request.resource.data.get('account', false) == hasAccount()
             && (
-              // new code: starts now, locked to this phone
+              // new code: starts now, or after the days still left of the same plan
               (codeDoc(request.resource.data.code).used == false
-                && request.resource.data.start == request.time
+                && (request.resource.data.start == request.time || follows(request.resource.data, resource == null ? null : resource.data))
                 && request.resource.data.device == codeAfter(request.resource.data.code).usedDevice)
               // same phone restoring its code: keeps the original start date
               || (codeDoc(request.resource.data.code).used == true

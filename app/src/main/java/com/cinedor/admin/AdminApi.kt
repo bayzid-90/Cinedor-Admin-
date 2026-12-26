@@ -930,7 +930,14 @@ object CinedorCatalog {
 // ------------------------------------------------------------------ team (moderators) & premium codes
 
 data class StaffMember(val uid: String, val name: String, val email: String, val perms: Set<String>, val active: Boolean)
-data class PremiumCode(val code: String, val days: Int, val used: Boolean, val usedBy: String, val note: String, val createdAt: String)
+data class PremiumCode(val code: String, val days: Int, val used: Boolean, val usedBy: String, val note: String, val createdAt: String, val plan: String = "pro")
+
+/** The plans of the phone app, as Firebase writes them. Codes from before there were plans count as Pro. */
+val PLANS = listOf("basic" to "Basic", "pro" to "Pro", "promax" to "Pro Max", "lifetime" to "Lifetime")
+fun planName(wire: String): String = PLANS.firstOrNull { it.first == wire }?.second ?: "Pro"
+
+/** Lifetime is a code of a hundred years. */
+const val LIFETIME_DAYS = 36_500
 
 /** What a moderator can be allowed to do. */
 val STAFF_PERMS = listOf(
@@ -1011,13 +1018,14 @@ class TeamAdmin(private val store: AdminStore, private val auth: AdminAuth) {
         return "CINE-${part()}-${part()}"
     }
 
-    suspend fun makeCodes(days: Int, count: Int, note: String): List<String> = withContext(Dispatchers.IO) {
+    suspend fun makeCodes(plan: String, days: Int, count: Int, note: String): List<String> = withContext(Dispatchers.IO) {
         val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
             .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
         (1..count.coerceIn(1, 20)).map {
             val code = newCode()
             val fields = JSONObject()
-                .put("days", JSONObject().put("integerValue", days.toString()))
+                .put("plan", s(plan))
+                .put("days", JSONObject().put("integerValue", (if (plan == "lifetime") LIFETIME_DAYS else days).toString()))
                 .put("used", JSONObject().put("booleanValue", false))
                 .put("usedBy", s(""))
                 .put("note", s(note))
@@ -1047,7 +1055,8 @@ class TeamAdmin(private val store: AdminStore, private val auth: AdminAuth) {
                 used = f?.optJSONObject("used")?.optBoolean("booleanValue") == true,
                 usedBy = f?.optJSONObject("usedBy")?.optString("stringValue").orEmpty(),
                 note = f?.optJSONObject("note")?.optString("stringValue").orEmpty(),
-                createdAt = f?.optJSONObject("createdAt")?.optString("timestampValue").orEmpty()
+                createdAt = f?.optJSONObject("createdAt")?.optString("timestampValue").orEmpty(),
+                plan = f?.optJSONObject("plan")?.optString("stringValue").orEmpty().ifBlank { "pro" }
             )
         }
     }

@@ -287,7 +287,7 @@ private fun TitlePage(item: MediaItem, config: JSONObject, version: Int, onBack:
             ChipRow {
                 Chip("All ${all.size}", server == 0) { server = 0 }
                 // Cinedor 1…5 in the order users know them (server 4 is Cinedor 3, server 3 is Cinedor 4).
-                listOf(1, 2, 4, 3, 5).forEach { n ->
+                listOf(1, 2, 4, 3, 5, 6).forEach { n ->
                     Chip(TitleVersions.displayName(n) + if (QualityPlans.serverOn(config, n)) "" else " · off", server == n) { server = n }
                 }
             }
