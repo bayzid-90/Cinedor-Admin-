@@ -1465,7 +1465,7 @@ private fun PopupsScreen(page: AdminPage, cs: ConfigState, store: AdminStore, te
                 @Composable
                 fun PopupCard(def: PopupDef) {
                     val obj = cs.section(def.key)
-                    var enabled by remember { mutableStateOf(obj.optBoolean("enabled", def.key == "audioDubs" || def.key == "premiumSystem")) }
+                    var enabled by remember { mutableStateOf(obj.optBoolean("enabled", def.key in setOf("audioDubs", "plans", "premiumSystem"))) }
                     SheetCard(def.icon, def.tint, def.title, def.desc, trailing = { StatusChip(enabled) }) {
                         ToggleRow(if (enabled) "ON — showing to users" else "OFF — hidden", null, enabled) {
                             enabled = it; obj.put("enabled", it); cs.changed()
@@ -1600,19 +1600,21 @@ private fun SystemScreen(page: AdminPage, store: AdminStore, api: WorkerApi, cs:
                         cs.changed()
                     })
                 }
-                // The other servers (shown in the app as Cinedor 3 to 6): their links and an on / off switch each.
+                // The other servers (shown in the app as Cinedor 3 to 7): their links and an on / off switch each.
                 var srvTick by remember { mutableIntStateOf(0) }
                 val serversOn = remember(cs.tick) { root.optJSONObject("serversOn") ?: JSONObject().also { root.put("serversOn", it) } }
                 var s3 by remember { mutableStateOf(root.optString("server3Url", "")) }
                 var s4 by remember { mutableStateOf(root.optString("server4Url", "")) }
                 var s5 by remember { mutableStateOf(root.optString("server5Url", "")) }
                 var s6 by remember { mutableStateOf(root.optString("server6Url", "")) }
+                var s7 by remember { mutableStateOf(root.optString("server7Url", "")) }
                 if (page == AdminPage.SERVERS) SheetCard(Icons.Rounded.Dns, Color(0xFFF59E0B), "More servers", "Turn a server off to hide all of its titles and links on every phone. Tap Publish after changing.") {
                     listOf(
                         Triple("server3", "Cinedor 4 (MovieNest)", true),
                         Triple("server4", "Cinedor 3 (bdhdmusic23)", false),
                         Triple("server5", "Cinedor 5 (rtally)", false),
-                        Triple("server6", "Cinedor 6 (FilmSoo)", false)
+                        Triple("server6", "Cinedor 6 (FilmSoo)", true),
+                        Triple("server7", "Cinedor 7 (FMXBD)", true)
                     ).forEach { (key, label, byDefault) ->
                         val on = remember(srvTick, cs.tick) { serversOn.optBoolean(key, byDefault) }
                         ToggleRow(label, if (on) "On" else "Off", checked = on, onChange = {
@@ -1640,6 +1642,11 @@ private fun SystemScreen(page: AdminPage, store: AdminStore, api: WorkerApi, cs:
                     AdminField("Cinedor 6 site links, comma separated (empty = built-in)", s6, {
                         s6 = it.trim()
                         root.put("server6Url", s6)
+                        cs.changed()
+                    })
+                    AdminField("Cinedor 7 site links, comma separated (empty = built-in)", s7, {
+                        s7 = it.trim()
+                        root.put("server7Url", s7)
                         cs.changed()
                     })
                 }
