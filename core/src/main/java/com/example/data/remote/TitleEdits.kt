@@ -19,7 +19,8 @@ object TitleEdits {
         val overview: String,
         val hidden: Boolean,
         val caption: String = "",
-        val link: String = ""
+        val link: String = "",
+        val rating: String = ""
     )
 
     @Volatile private var edits: Map<String, Edit> = emptyMap()
@@ -58,11 +59,23 @@ object TitleEdits {
                     overview = e.optString("overview").trim(),
                     hidden = e.optBoolean("hidden", false),
                     caption = e.optString("caption").trim(),
-                    link = e.optString("link").trim()
+                    link = e.optString("link").trim(),
+                    rating = cleanRating(e.optString("rating"))
                 )
             )
         }
     }
+
+    /** "8.5" for a number from 0.1 to 10 ("8,5" and Bangla digits too); anything else is "". */
+    fun cleanRating(raw: String): String {
+        val t = raw.trim().replace(',', '.').map { c -> if (c in '\u09E6'..'\u09EF') '0' + (c - '\u09E6') else c }.joinToString("")
+        if (!t.matches(Regex("\\d{1,2}(\\.\\d{1,2})?"))) return ""
+        val n = t.toDouble()
+        return if (n > 0.0 && n <= 10.0) String.format(java.util.Locale.US, "%.1f", n).takeIf { it != "0.0" }.orEmpty() else ""
+    }
+
+    /** The rating the admin gave a title (wins over the server's and IMDb's), or "". */
+    fun rating(title: String): String = find(title)?.rating.orEmpty()
 
     private fun find(title: String): Edit? {
         val map = edits
@@ -97,7 +110,8 @@ object TitleEdits {
             title = e.title.ifBlank { item.title },
             posterUrl = e.poster.ifBlank { item.posterUrl },
             backdropUrl = e.backdrop.ifBlank { e.poster.ifBlank { item.backdropUrl } },
-            description = e.overview.ifBlank { item.description }
+            description = e.overview.ifBlank { item.description },
+            rating = e.rating.ifBlank { item.rating }
         )
     }
 }

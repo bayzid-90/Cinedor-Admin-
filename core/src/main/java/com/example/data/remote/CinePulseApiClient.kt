@@ -1204,7 +1204,9 @@ class CinePulseApiClient(
         fast: Boolean = false
     ): Pair<List<StreamOption>, List<CaptionTrack>> {
         fun mark(l: List<StreamOption>) = QualityPlan.mark(item, isMovie, season, episode, l)
-        val (found, captions) = serverStreams(item, isMovie, season, episode, lang, forceRefresh, fast)
+        // The start-up look asks the API servers itself (see quickStart).
+        val (found, captions) = if (fast) serverStreams(item, isMovie, season, episode, lang, forceRefresh, true)
+            else withApiServers(item, isMovie, season, episode) { serverStreams(item, isMovie, season, episode, lang, forceRefresh, false) }
         val list = mark(found)
         val own6 = Server6Client.isServer6(item); val own7 = Server7Client.isServer7(item)
         if (movieBoxTitle(item) || own6 || own7) {
@@ -1217,10 +1219,126 @@ class CinePulseApiClient(
         }
         if (fast && QualityPlan.firstIsMissing(item, isMovie, season, episode, list)) {
             // The admin's first choice is on another server: wait for it (a few seconds at most).
-            val full = withTimeoutOrNull(9_000L) { serverStreams(item, isMovie, season, episode, lang) }
+            val full = withTimeoutOrNull(9_000L) { withApiServers(item, isMovie, season, episode) { serverStreams(item, isMovie, season, episode, lang) } }
             if (full != null && full.first.isNotEmpty()) return mark(full.first) to full.second.ifEmpty { captions }
         }
-        return list to captions
+        return (if (fast) QuickRace.lightFirst(list) else list) to captions
+    }
+
+    /** A server that may hold a title of another server. A new server only needs its own line in [sideServers]. */
+    private class SideServer(
+        val number: Int,
+        val on: () -> Boolean,
+        val pages: Boolean = false,
+        val copy: suspend (MediaItem, List<String>, Int, Int, Boolean) -> List<StreamOption>
+    )
+
+    // Server 4 isn't here: its files can only be saved, never played.
+    private val sideServers = listOf(
+        SideServer(3, { Server3Client.enabled }, pages = true, copy = ::server3Copy),
+        SideServer(5, { Server5Client.enabled }, pages = true, copy = ::server5Copy),
+        SideServer(6, { Server6Client.enabled }, copy = ::server6Copy),
+        SideServer(7, { Server7Client.enabled }, copy = ::server7Copy)
+    )
+
+    /** MovieBox's own links; a film is sometimes kept there as season 1, episode 1 and the other way round. */
+    private suspend fun movieBoxLinks(id: String, path: String, season: Int, episode: Int, lang: String): Pair<List<StreamOption>, List<CaptionTrack>>? {
+        val first = runCatching { movieBoxDirect.getStreams(id, path, season, episode, lang) }.getOrNull()
+        if (first != null && first.first.isNotEmpty() || movieBoxDirect.onlyNotice(id) || season > 1 || episode > 1) return first
+        val other = if (season == 0) 1 else 0
+        return runCatching { movieBoxDirect.getStreams(id, path, other, other, lang) }.getOrNull() ?: first
+    }
+
+    /** The link marked with its server, with the headers that server's files want. */
+    private fun dressed(o: StreamOption, server: Int): StreamOption {
+        val tagged = if (o.label.contains("Server", ignoreCase = true)) o else o.copy(label = o.label.ifBlank { o.quality }.ifBlank { "Auto" } + " • Server $server")
+        val h = LinkedHashMap<String, String>()
+        if (server == 1) {
+            h["User-Agent"] = MovieBoxDirectClient.CHROME_USER_AGENT
+            h["Referer"] = MovieBoxDirectClient.DEFAULT_REFERER
+            h.putAll(MovieBoxDirectClient.CHROME_VIDEO_HEADERS)
+            tagged.headers.forEach { (k, v) -> if (!k.equals("Origin", ignoreCase = true) && v.isNotBlank()) h.putIfAbsent(k, v) }
+        } else {
+            h.putAll(tagged.headers)
+            h.putIfAbsent("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
+        }
+        return tagged.copy(headers = h)
+    }
+
+    /** Start-up: all servers that are on are asked at once; see [QuickRace]. */
+    private suspend fun quickStart(
+        scope: kotlinx.coroutines.CoroutineScope,
+        item: MediaItem,
+        isMovie: Boolean,
+        season: Int,
+        episode: Int,
+        lang: String
+    ): Pair<List<StreamOption>, List<CaptionTrack>> {
+        val home = when {
+            Server4Client.isServer4(item) -> 4
+            item.source.equals(Server2Client.SOURCE, ignoreCase = true) -> 2
+            else -> TitleVersions.serverOf(item)
+        }
+        val language = Server2Client.knownLanguage(item)
+        val names = listOf(item.title)
+        val runners = mutableListOf<QuickRace.Runner>()
+        val hasOwnId = item.id.isNotBlank() && item.id.all(Char::isDigit)
+        runners += QuickRace.Runner(1) {
+            val r = if (home == 1 && hasOwnId) movieBoxLinks(item.id, item.detailPath, season, episode, lang) else {
+                val q = TitleVersions.searchName(item.title)
+                // While MovieBox gives only its notice, its copy of another server's title isn't looked for.
+                val hits = if (q.length < 2 || VideoFirst.closed) emptyList() else movieBoxDirect.search(q, 1, lang, safeMode = true).filter { it.id.isNotBlank() && it.id.all(Char::isDigit) }
+                copyOn(1, if (isMovie) item.copy(mediaType = MediaCategoryType.MOVIE) else item, hits, season)
+                    ?.let { movieBoxDirect.getStreams(it.id, it.detailPath, season, episode, lang) }
+            }
+            r?.let { (s, c) -> QuickRace.Answer(1, s.map { dressed(it, 1) }, c, own = home == 1) }
+        }
+        if (Server2Client.enabled) runners += QuickRace.Runner(2) {
+            if (home == 2 && item.id.startsWith("/")) QuickRace.Answer(2, Server2Client.streams(item, season, episode).map { dressed(it, 2) }, own = true)
+            else Server2Client.copyByTitle(item.title, item.year, !isMovie, season, episode, quick = true)
+                .let { c -> QuickRace.Answer(2, c.streams.map { dressed(it, 2) }, sure = c.sure) }
+        }
+        val own: (suspend () -> List<StreamOption>)? = when (home) {
+            3 -> ({ Server3Client.streams(item, season, episode) })
+            4 -> ({ Server4Client.streams(item, season, episode) })
+            5 -> ({ Server5Client.streams(item, season, episode) })
+            6 -> ({ Server6Client.streams(item, season, episode) })
+            7 -> ({ Server7Client.streams(item, season, episode) })
+            else -> null
+        }
+        if (own != null) runners += QuickRace.Runner(home, pages = home == 3 || home == 5) { QuickRace.Answer(home, own(), own = true) }
+        sideServers.filter { it.number != home && it.on() }.forEach { s ->
+            runners += QuickRace.Runner(s.number, s.pages) { QuickRace.Answer(s.number, s.copy(item, names, season, episode, isMovie)) }
+        }
+        // Added in the Admin app with a link and a key.
+        val ask = ApiServers.askFor(item, isMovie, season, episode)
+        ApiServers.all.filter { it.works }.forEach { s ->
+            runners += QuickRace.Runner(s.n) { ApiServers.ask(s, ask)?.let { QuickRace.Answer(s.n, it.streams, it.captions, sure = it.named) } }
+        }
+        val got = QuickRace.run(scope, runners, language) { l ->
+            !QualityPlan.firstIsMissing(item, isMovie, season, episode, QualityPlan.mark(item, isMovie, season, episode, l))
+        }
+        // The title's own small picture plays, unless Server 2 has the very same video, in the same known language, bigger.
+        val small = got.firstOrNull { it.own && it.server == 1 && QuickRace.grade(it, language) == 2 }
+        val ordered = if (small == null) got.flatMap { it.streams } else {
+            val bigger = got.firstOrNull { it.server == 2 }?.let { Server2Client.startable(Server2Client.Copy(it.streams, it.sure), language) }.orEmpty()
+            small.streams + bigger
+        }
+        return ordered.distinctBy { it.url.ifBlank { "dl:" + it.downloadPage } } to got.flatMap { it.captions }.distinctBy { it.url }
+    }
+
+    /** The servers' links with those of the Admin app's API servers after them, asked at the same time. */
+    private suspend fun withApiServers(
+        item: MediaItem, isMovie: Boolean, season: Int, episode: Int,
+        servers: suspend () -> Pair<List<StreamOption>, List<CaptionTrack>>
+    ): Pair<List<StreamOption>, List<CaptionTrack>> = coroutineScope {
+        if (ApiServers.all.none { it.works } || "Adult" in item.genres || CinePulseJsonParser.isAdult(item)) return@coroutineScope servers()
+        val extra = async(Dispatchers.IO) {
+            withTimeoutOrNull(9_000L) { ApiServers.links(item, isMovie, season, episode).let { (l, c) -> HlsVariants.expand(l) to c } }
+        }
+        val own = servers()
+        val (links, subs) = extra.await() ?: return@coroutineScope own
+        (own.first + links).distinctBy { it.url.ifBlank { "dl:" + it.downloadPage } } to (own.second + subs).distinctBy { it.url }
     }
 
     private suspend fun serverStreams(
@@ -1264,6 +1382,14 @@ class CinePulseApiClient(
         val isS7 = Server7Client.isServer7(item)
         if (isS7 && ("Adult" in item.genres || CinePulseJsonParser.isAdult(item))) {
             return@supervisorScope runCatching { Server7Client.streams(item, effectiveSe, effectiveEp) }.getOrDefault(emptyList()) to emptyList()
+        }
+        if (fast) {
+            val quickKey = "quick:${item.source}:${item.id}:${item.title}:$effectiveSe:$effectiveEp:$lang"
+            if (!forceRefresh) streamCache.getFresh(quickKey)?.let { return@supervisorScope it }
+            val quick = quickStart(side, item, isMovie, effectiveSe, effectiveEp, lang)
+            if (quick.first.isNotEmpty()) streamCache[quickKey] = TimedCacheEntry(quick, System.currentTimeMillis() + LINKS_TTL_MS)
+            // Nothing anywhere: the full pass (which the app runs next) looks again, more widely.
+            if (quick.first.isNotEmpty() || !isApiKeyConfigured) return@supervisorScope quick
         }
         if (isS3 || isS5 || isS6 || isS7 || Server4Client.isServer4(item)) {
             val key = "${item.source}:${item.id}:$effectiveSe:$effectiveEp" + if (fast) ":fast" else ""

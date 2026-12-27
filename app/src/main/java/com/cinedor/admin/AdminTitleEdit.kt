@@ -70,7 +70,8 @@ object TitleEdits {
             title = e.optString("title").trim().ifBlank { item.title },
             poster = poster ?: item.poster,
             backdrop = link("backdrop") ?: poster ?: item.backdrop,
-            overview = e.optString("overview").trim().ifBlank { item.overview }
+            overview = e.optString("overview").trim().ifBlank { item.overview },
+            rating = e.optString("rating").toDoubleOrNull() ?: item.rating
         )
     }
 
@@ -168,8 +169,8 @@ object TitleEdits {
 }
 
 /**
- * Edit one title: upload your own poster / wide picture (or paste a link), change the name or
- * story, save the current poster to the Gallery to redesign it, hide the title from the app, or
+ * Edit one title: upload your own poster / wide picture (or paste a link), change the name,
+ * rating or story, save the current poster to the Gallery to redesign it, hide the title from the app, or
  * go back to the original. [onSave] gets the new edit, or null to remove every change.
  */
 @Composable
@@ -193,6 +194,7 @@ fun TitleEditDialog(
     var caption by remember { mutableStateOf(current?.optString("caption").orEmpty()) }
     var link by remember { mutableStateOf(current?.optString("link").orEmpty()) }
     var pinned by remember { mutableStateOf(pinnedNow) }
+    var rating by remember { mutableStateOf(current?.optString("rating").orEmpty()) }
     var uploading by remember { mutableStateOf("") }
     var savingPic by remember { mutableStateOf(false) }
 
@@ -265,6 +267,7 @@ fun TitleEditDialog(
             Spacer(Modifier.height(10.dp))
             AdminField("Name in the app", title, { title = it.take(120) })
             AdminField("Caption (short line under the name)", caption, { caption = it.take(120) })
+            AdminField("Rating, 1 to 10 (empty = original)", rating, { rating = it.take(4) })
             AdminField("Story", overview, { overview = it.take(1000) }, singleLine = false)
             AdminField("Poster link (or upload above)", poster, { poster = it.trim() })
             AdminField("Wide picture link (optional)", backdrop, { backdrop = it.trim() })
@@ -296,8 +299,14 @@ fun TitleEditDialog(
                     return@PrimaryButton
                 }
                 if (goes.isNotEmpty()) e.put("link", goes)
+                val stars = com.example.data.remote.TitleEdits.cleanRating(rating)
+                if (rating.isNotBlank() && stars.isEmpty()) {
+                    Toast.makeText(context, "Rating must be a number up to 10. Example: 8.5", Toast.LENGTH_LONG).show()
+                    return@PrimaryButton
+                }
+                if (stars.isNotEmpty()) e.put("rating", stars)
                 if (hidden) e.put("hidden", true)
-                val changed = e.has("title") || e.has("poster") || e.has("backdrop") || e.has("overview") || e.has("hidden") || e.has("caption") || e.has("link")
+                val changed = e.has("title") || e.has("poster") || e.has("backdrop") || e.has("overview") || e.has("hidden") || e.has("caption") || e.has("link") || e.has("rating")
                 onSave(if (changed) e else null, pinned && !hidden)
             }
             Spacer(Modifier.height(8.dp))
@@ -314,7 +323,7 @@ fun TitleEditDialog(
                     val e = (current?.let { JSONObject(it.toString()) } ?: JSONObject().put("name", item.title))
                     if (hidden) e.remove("hidden") else e.put("hidden", true)
                     e.put("at", System.currentTimeMillis())
-                    val keep = e.has("title") || e.has("poster") || e.has("backdrop") || e.has("overview") || e.has("hidden") || e.has("caption") || e.has("link")
+                    val keep = e.has("title") || e.has("poster") || e.has("backdrop") || e.has("overview") || e.has("hidden") || e.has("caption") || e.has("link") || e.has("rating")
                     // Deleting also unpins; showing again keeps it unpinned.
                     onSave(if (keep) e else null, false)
                 }

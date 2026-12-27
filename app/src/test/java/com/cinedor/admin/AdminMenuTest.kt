@@ -131,9 +131,9 @@ class AdminMenuTest {
     @Test fun everyPageOpens() = open(null) { a ->
         shot(a, "dashboard")
         val inside = mapOf(
-            AdminPage.USERS to "Users", AdminPage.PREMIUM to "Premium plans & quality lock", AdminPage.ADS to "Sponsored",
+            AdminPage.USERS to "Users", AdminPage.PREMIUM to "Fan Card plans", AdminPage.ADS to "Sponsored",
             AdminPage.LINKS to "Pick a title", AdminPage.POPUPS to "Join us popup", AdminPage.CONTROL to "Force update",
-            AdminPage.SECTIONS to "Live TV tab", AdminPage.SERVERS to "Server 2", AdminPage.TV to "All TV channels",
+            AdminPage.SECTIONS to "Live TV tab", AdminPage.SERVERS to "Server 2", AdminPage.API to "Add API", AdminPage.TV to "All TV channels",
             AdminPage.MUSIC to "YouTube Music", AdminPage.LOGIN to "Google login", AdminPage.BRAND to "Cinedor voice",
             AdminPage.TEAM to "You · Admin", AdminPage.SETTINGS to "Notification server"
         )

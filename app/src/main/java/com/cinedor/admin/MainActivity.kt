@@ -1600,6 +1600,7 @@ private fun SystemScreen(page: AdminPage, store: AdminStore, api: WorkerApi, cs:
                         cs.changed()
                     })
                 }
+                if (page == AdminPage.API) ApiServersEditor(root) { cs.changed() }
                 // The other servers (shown in the app as Cinedor 3 to 7): their links and an on / off switch each.
                 var srvTick by remember { mutableIntStateOf(0) }
                 val serversOn = remember(cs.tick) { root.optJSONObject("serversOn") ?: JSONObject().also { root.put("serversOn", it) } }

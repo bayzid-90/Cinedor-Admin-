@@ -367,6 +367,8 @@ object ConsoleSource {
         Server5Client.allowed = on?.optBoolean("server5", false) ?: false
         Server6Client.allowed = on?.optBoolean("server6", true) ?: true
         Server7Client.allowed = on?.optBoolean("server7", true) ?: true
+        // Servers added in the Admin app with a link and a key.
+        ApiServers.configure(root.optJSONArray("apiServers"))
         CinePulseApiClient.adminBases = root.optString("server1Url", "").split(',')
             .map { it.trim().trimEnd('/') }.filter { it.startsWith("https://") }
         CinePulseApiClient.adminKey = root.optString("server1Key", "").trim()
