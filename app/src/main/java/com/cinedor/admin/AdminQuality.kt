@@ -153,7 +153,7 @@ interface QualitySource {
         fun setUp(config: JSONObject?) {
             val c = JSONObject((config ?: JSONObject()).toString())
             // Titles keep the names the servers give, and links their own order.
-            c.remove("titleEdits"); c.remove("quality")
+            c.remove("titleEdits"); c.remove("quality"); c.remove("waiting")
             ConsoleSource.parse(c.toString())
             Server3Client.allowed = true
             Server4Client.allowed = true

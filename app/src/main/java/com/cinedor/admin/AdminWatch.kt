@@ -142,6 +142,25 @@ object AdminWatch {
         runCatching { DownloadCounter.stats(context) }
         rememberFirstSeen(context, keysOf(newTitles))
 
+        // 6. Titles that wait for a hand ("Waiting" page).
+        if (store.can("popups")) runCatching {
+            val repo = ConfigRepo(store, WorkerApi(store, auth), auth)
+            val (from, text) = repo.load()
+            val config = JSONObject(text)
+            if (from == "Firebase" && WaitAdmin.rules(config).on) {
+                val desk = WaitAdmin(context, store, repo)
+                val cards = desk.find(config).cards
+                val local = ConfigState().also { it.config = config }
+                desk.keepBack(config, cards, local)
+                val hand = desk.again(cards, local.config).filter { it.waits && it.why != com.example.data.remote.Waiting.Why.SET_TIME }
+                    .filter { c -> c.copies.any { !WaitAdmin.rules(config).autoFor(it.server, c.adult) } }
+                val told = p.getStringSet("waiting_told", emptySet()).orEmpty()
+                val fresh = hand.filter { it.key !in told }
+                if (fresh.isNotEmpty()) messages += Triple("${hand.size} waiting for you", fresh.filter { !it.adult }.take(3).joinToString(", ") { it.name }.ifBlank { "Open Waiting to look at them" }, "waiting")
+                p.edit().putStringSet("waiting_told", hand.map { it.key }.toSet()).apply()
+            }
+        }
+
         messages.forEachIndexed { i, (title, text, tab) ->
             AdminInbox.addAlert(context, title, text)
             notify(context, 4100 + i, title, text, tab)

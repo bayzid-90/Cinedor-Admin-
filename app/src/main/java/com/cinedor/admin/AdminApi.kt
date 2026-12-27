@@ -319,6 +319,23 @@ class ConfigRepo(private val store: AdminStore, private val worker: WorkerApi, p
         )
     }
 
+    /** A small document of its own beside the settings (config/<name>); null when there is none yet. */
+    suspend fun loadExtra(name: String): String? = withContext(Dispatchers.IO) {
+        val r = http(fsDoc.substringBeforeLast('/') + "/" + name, headers = mapOf("Authorization" to "Bearer " + auth.token()))
+        if (r.code == 404) return@withContext null
+        if (r.code !in 200..299) throw AdminException("Firebase couldn't be read (${r.code})")
+        JSONObject(r.body).optJSONObject("fields")?.optJSONObject("json")?.optString("stringValue")
+    }
+
+    suspend fun saveExtra(name: String, text: String) = withContext(Dispatchers.IO) {
+        val r = http(
+            fsDoc.substringBeforeLast('/') + "/$name?updateMask.fieldPaths=json", "POST",
+            JSONObject().put("fields", JSONObject().put("json", JSONObject().put("stringValue", text))).toString(),
+            headers = mapOf("Authorization" to "Bearer " + auth.token(), "X-HTTP-Method-Override" to "PATCH")
+        )
+        if (r.code !in 200..299) throw AdminException("Firebase save failed (${r.code})")
+    }
+
     /** Built-in starting settings, used when nothing has been published yet. */
     private val defaultConfig = "{\"premium\": {\"enabled\": false, \"id\": \"premium-1\", \"title\": \"Go Premium\", \"message\": \"Ad-free streaming, faster downloads and early access to new features.\", \"perks\": [\"No ads\", \"Super fast downloads\", \"4K & 1080p\", \"Early access\"], \"price\": \"\", \"buttonText\": \"Get Premium\", \"buttonUrl\": \"\", \"showEveryHours\": 24}, \"announcement\": {\"enabled\": false, \"id\": \"notice-1\", \"title\": \"Welcome to Cinedor\", \"message\": \"New movies and series are added every day.\", \"buttonText\": \"OK\", \"buttonUrl\": \"\"}, \"maintenance\": {\"enabled\": false, \"message\": \"Cinedor is under maintenance. Please come back in a little while.\"}, \"community\": {\"enabled\": false, \"id\": \"community-1\", \"title\": \"Join the Cinedor family\", \"message\": \"Get new movies, updates and requests first on our channels.\", \"buttonText\": \"Join our Telegram channel\", \"buttonUrl\": \"\", \"secondaryText\": \"Visit our Facebook page\", \"secondaryUrl\": \"\", \"showEveryHours\": 24}, \"sharePrompt\": {\"enabled\": false, \"id\": \"share-1\", \"title\": \"Enjoying the movie?\", \"message\": \"\", \"afterMinutes\": 20, \"perks\": [\"Full HD\", \"Buffer free\", \"100% free\"], \"shareMessage\": \"\", \"buttonUrl\": \"\", \"showEveryHours\": 24}, \"audioDubs\": {\"enabled\": true, \"title\": \"Audio & Dubs\"}, \"minVersionCode\": 0, \"spotlight\": {\"enabled\": false, \"id\": \"spot-1\", \"title\": \"\", \"message\": \"\", \"image\": \"\", \"buttonText\": \"Watch now\", \"buttonUrl\": \"\", \"showEveryHours\": 24}}"
 

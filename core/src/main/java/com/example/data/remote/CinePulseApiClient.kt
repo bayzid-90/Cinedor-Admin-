@@ -24,6 +24,7 @@ import com.example.data.model.StreamOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
@@ -298,7 +299,7 @@ class CinePulseApiClient(
         forceRefresh: Boolean = false
     ): HomeFeed = withContext(Dispatchers.Default) {
         supervisorScope {
-        val cacheKey = "${source.apiValue}:${language.code}:$safeMode"
+        val cacheKey = "${source.apiValue}:${language.forServers}:$safeMode"
         if (!forceRefresh) {
             homeCache.getFresh(cacheKey)?.let { return@supervisorScope it }
         }
@@ -363,14 +364,14 @@ class CinePulseApiClient(
                 trendingItems = server2Only.take(20)
             )
         } else if (source == ContentSource.MOVIEBOX || !isApiKeyConfigured) {
-            movieBoxDirect.getHome(language.code, safeMode)
+            movieBoxDirect.getHome(language.forServers, safeMode)
         } else {
             // Query Worker + Direct MovieBox in parallel inside supervisorScope so HTTP 502 never cancels failover!
             val workerDeferred = async {
                 runCatching {
                     val (homeBody, _) = getJson(
                         "/api/v1/home",
-                        mapOf("source" to source.apiValue, "lang" to language.code)
+                        mapOf("source" to source.apiValue, "lang" to language.forServers)
                     )
                     CinePulseJsonParser.parseHomeFeed(homeBody, safeMode)
                 }.onFailure { err ->
@@ -379,14 +380,14 @@ class CinePulseApiClient(
             }
             val directDeferred = async {
                 runCatching {
-                    movieBoxDirect.getHome(language.code, safeMode)
+                    movieBoxDirect.getHome(language.forServers, safeMode)
                 }.onFailure { err ->
                     Log.w(TAG, "Direct MovieBox getHome failed: ${err.message}")
                 }.getOrNull()
             }
             val sportsDeferred = async { runCatching { getSportsMatches() }.getOrDefault(emptyList()) }
-            val upcomingDeferred = async { runCatching { getUpcoming(source, safeMode, language.code) }.getOrDefault(emptyList()) }
-            val trendingDeferred = async { runCatching { getTrending(source, safeMode, language.code) }.getOrDefault(emptyList()) }
+            val upcomingDeferred = async { runCatching { getUpcoming(source, safeMode, language.forServers) }.getOrDefault(emptyList()) }
+            val trendingDeferred = async { runCatching { getTrending(source, safeMode, language.forServers) }.getOrDefault(emptyList()) }
 
             // MovieBox answers fast; the worker (which brings MovieLinkBD) gets up to 6.5 s in total
             // so its titles are not dropped when it is a little slow.
@@ -931,6 +932,9 @@ class CinePulseApiClient(
         val isMovieBoxSource = item.source.equals("moviebox", ignoreCase = true) || item.source.isBlank()
         val hasNumericId = item.id.isNotBlank() && item.id.all(Char::isDigit)
 
+        // A title from an API server's new list: that list says all there is, Server 1 adds the cast.
+        if (ApiServers.numberOf(item) != null) return@supervisorScope withServer1Info(ApiServers.detail(item), lang, safeMode)
+
         // Server 3 titles: everything comes from its worker.
         if (Server3Client.isServer3(item)) {
             val own = runCatching { Server3Client.mediaDetail(item) }.getOrNull() ?: MediaDetail(item = item)
@@ -1203,7 +1207,7 @@ class CinePulseApiClient(
         forceRefresh: Boolean = false,
         fast: Boolean = false
     ): Pair<List<StreamOption>, List<CaptionTrack>> {
-        fun mark(l: List<StreamOption>) = QualityPlan.mark(item, isMovie, season, episode, l)
+        fun mark(l: List<StreamOption>) = QualityPlan.mark(item, isMovie, season, episode, Waiting.links(item, l))
         // The start-up look asks the API servers itself (see quickStart).
         val (found, captions) = if (fast) serverStreams(item, isMovie, season, episode, lang, forceRefresh, true)
             else withApiServers(item, isMovie, season, episode) { serverStreams(item, isMovie, season, episode, lang, forceRefresh, false) }
@@ -1247,6 +1251,40 @@ class CinePulseApiClient(
         if (first != null && first.first.isNotEmpty() || movieBoxDirect.onlyNotice(id) || season > 1 || episode > 1) return first
         val other = if (season == 0) 1 else 0
         return runCatching { movieBoxDirect.getStreams(id, path, other, other, lang) }.getOrNull() ?: first
+    }
+
+    /**
+     * The links of a title's other copies (each dub, and each server's own posts), for the full Download
+     * list: [getStreams] takes one copy from each server. Asked together; a slow one is left out.
+     */
+    suspend fun copyLinks(
+        item: MediaItem, copies: List<MediaItem>, isMovie: Boolean, season: Int, episode: Int, lang: String = "en"
+    ): List<StreamOption> = coroutineScope {
+        if ("Adult" in item.genres || CinePulseJsonParser.isAdult(item)) return@coroutineScope emptyList()
+        val se = if (isMovie) 0 else season.coerceAtLeast(1); val ep = if (isMovie) 0 else episode.coerceAtLeast(1)
+        val found = copies.filter { c -> !(c.source == item.source && c.id == item.id) && TitleVersions.serverAllowed(c) && Waiting.visible(c) && (isMovie || holdsSeason(c, se)) }
+            .distinctBy { "${it.source.lowercase()}:${it.id}" }.take(14)
+            .map { c -> async(Dispatchers.IO) { withTimeoutOrNull(14_000L) { runCatching { linksOfCopy(c, isMovie, se, ep, lang) }.getOrNull() }.orEmpty() } }
+            .awaitAll().flatten()
+        QualityPlan.mark(item, isMovie, season, episode, found)
+    }
+
+    private suspend fun linksOfCopy(c: MediaItem, isMovie: Boolean, season: Int, episode: Int, lang: String): List<StreamOption> {
+        val server = TitleVersions.serverOf(c)
+        val links = when (server) {
+            1 -> if (VideoFirst.closed || c.id.isBlank() || !c.id.all(Char::isDigit)) emptyList() else movieBoxLinks(c.id, c.detailPath, season, episode, lang)?.first.orEmpty()
+            2 -> if (!Server2Client.enabled || (Server2Client.kindOf(c) == "movies") != isMovie) emptyList()
+                else Server2Client.streams(c, season, episode) + Server2Client.qualities(c, season, episode)
+            3 -> if (Server3Client.enabled) Server3Client.streams(c, season, episode) else emptyList()
+            4 -> if (Server4Client.enabled) Server4Client.streams(c, season, episode) else emptyList()
+            5 -> if (Server5Client.enabled) Server5Client.streams(c, season, episode) else emptyList()
+            6 -> if (Server6Client.enabled) Server6Client.streams(c, season, episode) else emptyList()
+            7 -> if (Server7Client.enabled) Server7Client.streams(c, season, episode) else emptyList()
+            else -> emptyList()
+        }
+        // The copy's own name says its language when the link doesn't.
+        val spoken = TitleVersions.languageOf(c)
+        return links.map { o -> dressed(if (o.audioLanguage.isBlank() && spoken != "Original") o.copy(audioLanguage = spoken) else o, server) }
     }
 
     /** The link marked with its server, with the headers that server's files want. */

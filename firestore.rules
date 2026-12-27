@@ -179,7 +179,9 @@ service cloud.firestore {
         && request.resource.data.number.matches('[0-9]{6}')
         && getAfter(/databases/$(database)/documents/userIds/$(request.resource.data.number)).data.uid == uid;
       allow update: if isAdmin() || (owns(uid)
-        && resource.data.get('blocked', false) != true
+        // A block for some days ("blockedUntil", milliseconds) is over by itself.
+        && (resource.data.get('blocked', false) != true
+          || (resource.data.get('blockedUntil', 0) > 0 && resource.data.get('blockedUntil', 0) < request.time.toMillis()))
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'googlePhoto', 'photo', 'photoAt', 'devices', 'seenAt', 'dataAt'])
         && goodProfile(request.resource.data));
       allow delete: if owns(uid) || isAdmin();
@@ -188,13 +190,28 @@ service cloud.firestore {
     // User number -> account. Made together with the profile, one per account.
     match /userIds/{number} {
       allow read: if isAdmin() || hasPerm('users');
-      allow create: if number.matches('[0-9]{6}')
+      // The admin may give a user another number.
+      allow create: if isAdmin() || number.matches('[0-9]{6}')
         && request.resource.data.keys().hasOnly(['uid'])
         && owns(request.resource.data.uid)
         && !exists(/databases/$(database)/documents/users/$(request.resource.data.uid))
         && getAfter(/databases/$(database)/documents/users/$(request.resource.data.uid)).data.number == number;
       allow delete: if isAdmin() || (owns(resource.data.uid)
         && !existsAfter(/databases/$(database)/documents/users/$(resource.data.uid)));
+    }
+
+    // What the admin set for one user (ads off, a badge, a message...). The user can only read their own.
+    match /userControls/{uid} {
+      allow read: if isAdmin() || (request.auth != null && request.auth.uid == uid);
+      allow write: if isAdmin();
+    }
+    // The admin's own notes about a user ("paid by bKash"): the user never sees them
+    match /adminNotes/{uid} {
+      allow read, write: if isAdmin();
+    }
+    // What the admin changed, with what is needed to undo it
+    match /adminLog/{id} {
+      allow read, write: if isAdmin();
     }
 
     // My List, watch progress and settings (zipped), and the user's own photo. Private to the user.

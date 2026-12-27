@@ -1,7 +1,12 @@
 package com.example.data.remote
 
 import com.example.data.model.CaptionTrack
+import com.example.data.model.EpisodeInfo
+import com.example.data.model.MediaCategoryType
+import com.example.data.model.MediaDetail
 import com.example.data.model.MediaItem
+import com.example.data.model.SeasonInfo
+import com.example.data.model.isSeriesLike
 import com.example.data.model.StreamOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -25,7 +30,7 @@ import java.util.concurrent.TimeUnit
  */
 object ApiServers {
     /** [n] = its number, given once by the Admin app, so a title's quality order keeps pointing at it. */
-    data class Server(val n: Int, val name: String, val link: String, val key: String, val on: Boolean) {
+    data class Server(val n: Int, val name: String, val link: String, val key: String, val on: Boolean, val news: String = "") {
         val works: Boolean get() = on && linkOk(link)
     }
 
@@ -59,6 +64,16 @@ object ApiServers {
         No video: "streams": []
         Answer within 2 seconds. Slower than 8 seconds counts as no answer.
 
+        NEW LIST LINK (only if the API has one; GET, the same key)
+        {
+          "items": [
+            { "title": "Money Heist", "year": "2017", "type": "series", "language": "Hindi",
+              "poster": "https://example.com/poster.jpg", "added": "2026-12-24T07:27:28Z",
+              "story": "A gang robs the mint.", "seasons": [ { "season": 1, "episodes": 8 } ] }
+          ]
+        }
+        The newest first, 60 at most. "added" is in UTC. A movie has no "seasons".
+
         OTHER NAMES IN THE LINK
         https://example.com/find?q={title}&y={year}&t={type}&s={season}&e={episode}&k={key}
     """.trimIndent()
@@ -72,11 +87,11 @@ object ApiServers {
         val next = (0 until (list?.length() ?: 0)).mapNotNull { i ->
             val o = list?.optJSONObject(i) ?: return@mapNotNull null
             val n = o.optInt("n")
-            if (n !in FIRST..LAST) null else Server(n, o.optString("name").trim(), o.optString("link").trim(), o.optString("key").trim(), o.optBoolean("on"))
+            if (n !in FIRST..LAST) null else Server(n, o.optString("name").trim(), o.optString("link").trim(), o.optString("key").trim(), o.optBoolean("on"), o.optString("news").trim())
         }.distinctBy { it.n }
         if (next == all) return
         all = next
-        kept.clear(); resting.clear(); misses.clear()
+        kept.clear(); resting.clear(); misses.clear(); shows.clear()
     }
 
     fun linkOk(link: String): Boolean =
@@ -171,6 +186,56 @@ object ApiServers {
             if (url.startsWith("https://")) CaptionTrack("s${s.n}_c$i", lang, lang, url) else null
         }
         return Found(streams, captions, named = title.isNotBlank())
+    }
+
+    // ---------- New titles ----------
+
+    private val shows = ConcurrentHashMap<String, List<SeasonInfo>>()
+
+    /** 8 for a title from the new list of API server 8; null for every other title. */
+    fun numberOf(item: MediaItem): Int? = if (!item.source.startsWith("api")) null else item.source.drop(3).toIntOrNull()?.takeIf { it in FIRST..LAST }
+
+    /** The server's own list of new titles, when it has one ("news" = its link). */
+    suspend fun newest(s: Server): List<MediaItem> {
+        if (!s.on || !linkOk(s.news)) return emptyList()
+        val r = runInterruptible(Dispatchers.IO) { runCatching { send(s.news, s.key) }.getOrNull() } ?: return emptyList()
+        return if (r.code in 200..299) readNews(s, r.body) else emptyList()
+    }
+
+    suspend fun newest(): List<MediaItem> = coroutineScope { all.map { s -> async { newest(s) } }.awaitAll().flatten() }
+
+    fun readNews(s: Server, body: String): List<MediaItem> {
+        val t = body.trim()
+        val arr = runCatching { if (t.startsWith("[")) JSONArray(t) else JSONObject(t).let { o -> listOf("items", "results", "data").firstNotNullOfOrNull { o.optJSONArray(it) } } }.getOrNull() ?: return emptyList()
+        return (0 until minOf(arr.length(), 60)).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            fun word(vararg n: String) = n.firstNotNullOfOrNull { k -> if (o.isNull(k)) null else o.optString(k).trim().takeIf { it.isNotBlank() } }.orEmpty()
+            val name = word("title", "name").take(160)
+            val poster = word("poster", "image")
+            if (name.isBlank() || !poster.startsWith("https://")) return@mapNotNull null
+            val series = word("type").lowercase().let { "series" in it || "tv" in it || "show" in it }
+            val lang = word("language", "lang").take(30)
+            val title = if (lang.isBlank() || lang.equals("Original", true) || name.contains(lang, true)) name else "$name [$lang]"
+            val id = "s${s.n}:" + title.lowercase()
+            val seasons = o.optJSONArray("seasons")
+            if (series) shows[id] = (0 until (seasons?.length() ?: 0)).mapNotNull { j ->
+                val e = seasons!!.optJSONObject(j) ?: return@mapNotNull null
+                val n = e.optInt("season", 1).coerceIn(1, 100)
+                SeasonInfo(n, "Season $n", (1..e.optInt("episodes", 1).coerceIn(1, 2000)).map { EpisodeInfo(n, it, "Episode $it") })
+            }.ifEmpty { listOf(SeasonInfo(1, "Season 1", listOf(EpisodeInfo(1, 1, "Episode 1")))) }
+            MediaItem(
+                id = id, title = title, posterUrl = poster, backdropUrl = word("backdrop").takeIf { it.startsWith("https://") } ?: poster,
+                mediaType = if (series) MediaCategoryType.SERIES else MediaCategoryType.MOVIE, source = "api${s.n}",
+                year = word("year").take(4), languageBadge = lang, description = word("story", "overview").take(1000), detailPath = id,
+                addedAt = AddedTime.parseUtc(word("added")).takeIf { it <= now() + 60_000L } ?: 0L
+            )
+        }.distinctBy { it.id }
+    }
+
+    /** The title page of a title that came from a new list. */
+    suspend fun detail(item: MediaItem): MediaDetail {
+        if (item.isSeriesLike && !shows.containsKey(item.id)) numberOf(item)?.let { n -> all.firstOrNull { it.n == n } }?.let { newest(it) }
+        return MediaDetail(item = item, synopsis = item.description, seasons = if (item.isSeriesLike) shows[item.id] ?: listOf(SeasonInfo(1, "Season 1", listOf(EpisodeInfo(1, 1, "Episode 1")))) else emptyList())
     }
 
     // ---------- For the app ----------

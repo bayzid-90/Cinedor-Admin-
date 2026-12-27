@@ -1,6 +1,8 @@
 package com.example.data.remote
 
+import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaItem
+import com.example.data.model.isSeriesLike
 import org.json.JSONObject
 import java.io.File
 
@@ -20,7 +22,10 @@ object TitleEdits {
         val hidden: Boolean,
         val caption: String = "",
         val link: String = "",
-        val rating: String = ""
+        val rating: String = "",
+        val year: String = "",
+        val type: String = "",
+        val language: String = ""
     )
 
     @Volatile private var edits: Map<String, Edit> = emptyMap()
@@ -60,7 +65,10 @@ object TitleEdits {
                     hidden = e.optBoolean("hidden", false),
                     caption = e.optString("caption").trim(),
                     link = e.optString("link").trim(),
-                    rating = cleanRating(e.optString("rating"))
+                    rating = cleanRating(e.optString("rating")),
+                    year = e.optString("year").trim().takeIf { it.matches(Regex("(19|20)\\d{2}")) }.orEmpty(),
+                    type = e.optString("type").trim(),
+                    language = e.optString("language").trim()
                 )
             )
         }
@@ -111,7 +119,16 @@ object TitleEdits {
             posterUrl = e.poster.ifBlank { item.posterUrl },
             backdropUrl = e.backdrop.ifBlank { e.poster.ifBlank { item.backdropUrl } },
             description = e.overview.ifBlank { item.description },
-            rating = e.rating.ifBlank { item.rating }
+            rating = e.rating.ifBlank { item.rating },
+            year = e.year.ifBlank { item.year },
+            languageBadge = e.language.ifBlank { item.languageBadge },
+            // A film stays a film and a series a series: that decides how it plays.
+            mediaType = if (!item.isSeriesLike) item.mediaType else when (e.type) {
+                "Anime" -> MediaCategoryType.ANIME; "Drama" -> MediaCategoryType.DRAMA; "Series" -> MediaCategoryType.SERIES; else -> item.mediaType
+            }
         )
     }
+
+    /** For lists of the servers that don't put the changes in themselves (3 and up). */
+    fun applyLate(item: MediaItem): MediaItem? = if (edits.isEmpty() || TitleVersions.serverOf(item) < 3) item else apply(item)
 }

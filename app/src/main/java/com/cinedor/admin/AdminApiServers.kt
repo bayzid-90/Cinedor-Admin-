@@ -140,6 +140,7 @@ private fun ApiServerCard(o: JSONObject, ask: ApiServers.Ask, onChanged: () -> U
     var name by remember { mutableStateOf(o.optString("name")) }
     var link by remember { mutableStateOf(o.optString("link")) }
     var secret by remember { mutableStateOf(o.optString("key")) }
+    var news by remember { mutableStateOf(o.optString("news")) }
     var on by remember { mutableStateOf(o.optBoolean("on")) }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<ApiVerdict?>(null) }
@@ -158,6 +159,9 @@ private fun ApiServerCard(o: JSONObject, ask: ApiServers.Ask, onChanged: () -> U
         AdminField("API link", link, { link = it.trim(); o.put("link", link); result = null; onChanged() })
         if (link.isNotBlank() && !linkOk) Text("The link must start with https://", color = Color(0xFFFFB4B4), fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp, top = 4.dp))
         AdminField("Key (empty if it has none)", secret, { secret = it.trim(); o.put("key", secret); result = null; onChanged() }, password = true)
+        AdminField("New list link (only if the API has one)", news, { news = it.trim(); o.put("news", news); onChanged() })
+        if (news.isNotBlank() && !ApiServers.linkOk(news)) Text("The link must start with https://", color = Color(0xFFFFB4B4), fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp, top = 4.dp))
+        else if (news.isNotBlank()) Text("Its new titles come to Waiting and the app by themselves.", color = AdminColors.Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp, top = 4.dp))
         Spacer(Modifier.height(6.dp))
         ToggleRow("Use in the app", "Asked together with the other servers", on) { v ->
             if (v && !linkOk) Toast.makeText(context, "Write the API link first", Toast.LENGTH_SHORT).show()

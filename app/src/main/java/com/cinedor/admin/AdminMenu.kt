@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Api
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Build
@@ -75,6 +76,7 @@ import org.json.JSONObject
 enum class AdminPage(val group: String, val label: String, val hint: String, val icon: ImageVector, val tint: Color) {
     DASHBOARD("Main", "Dashboard", "", Icons.Rounded.SpaceDashboard, Color(0xFFFF4D5A)),
     NEW("Main", "New uploads", "", Icons.Rounded.NewReleases, Color(0xFFF5C451)),
+    WAITING("Main", "Waiting", "", Icons.Rounded.HourglassTop, Color(0xFFFF4D5A)),
     NOTIFY("Main", "Notifications", "", Icons.Rounded.NotificationsActive, Color(0xFFFB923C)),
     FEEDBACK("Main", "Feedback", "", Icons.Rounded.Forum, Color(0xFF38BDF8)),
     USERS("Main", "Users", "", Icons.Rounded.Groups, Color(0xFF34D399)),
@@ -106,7 +108,7 @@ enum class AdminPage(val group: String, val label: String, val hint: String, val
         USERS -> store.can("users")
         PREMIUM -> store.can("premium") || store.can("popups")
         ADS, LINKS -> store.can("ads")
-        POPUPS -> store.can("popups")
+        POPUPS, WAITING -> store.can("popups")
         else -> store.isAdmin
     }
 

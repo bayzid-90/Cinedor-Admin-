@@ -40,6 +40,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Dns
@@ -129,6 +131,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -317,7 +320,7 @@ private fun ConnectionFields(store: AdminStore) {
 // =============================================================== home shell
 
 /** Shared state for the settings file so every tab edits the same copy. */
-private class ConfigState {
+internal class ConfigState {
     var config by mutableStateOf<JSONObject?>(null)
     var ref by mutableStateOf("")
     var error by mutableStateOf("")
@@ -346,6 +349,7 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
             when (startTab) {
                 "new" -> AdminPage.NEW
                 "feedback" -> AdminPage.FEEDBACK
+                "waiting" -> AdminPage.WAITING
                 else -> AdminPage.DASHBOARD
             }
         )
@@ -392,13 +396,14 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
                 AdminPage.DASHBOARD -> DashboardScreen(store, api, cs, onGo = { if (it.allowed(store)) tab = it })
                 AdminPage.FEEDBACK -> FeedbackScreen(cloud, store, api)
                 AdminPage.NEW -> NewUploadsScreen(store, api, cs, repo, openEntry)
+                AdminPage.WAITING -> WaitingScreen(store, api, cs, repo)
                 AdminPage.NOTIFY -> NotifyScreen(store, api, cloud, cs, repo)
                 AdminPage.QUALITY -> QualityScreen(cs.config, cs.tick) { cfg ->
                     repo.save(cfg.toString(2))
                     cs.dirty = false
                     cs.tick++
                 }
-                AdminPage.USERS -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 120.dp)) { UsersSection(cloud) }
+                AdminPage.USERS -> UsersScreen(remember { UserAdmin(store, auth) }, cloud, store)
                 AdminPage.PREMIUM, AdminPage.ADS, AdminPage.LINKS, AdminPage.POPUPS ->
                     androidx.compose.runtime.key(tab) { PopupsScreen(tab, cs, store, team, onGo = { tab = it }) }
                 else -> androidx.compose.runtime.key(tab) {
@@ -432,6 +437,10 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
         }
 
         val pages = AdminPage.entries.filter { it.allowed(store) }
+        // A page inside Users has its own title and a way back.
+        val inUser = tab == AdminPage.USERS && UsersNav.at != UsersNav.At.ALL
+        val inWait = tab == AdminPage.WAITING && WaitNav.at != WaitNav.At.LIST
+        val inside = inUser || inWait
         Box(Modifier.align(Alignment.TopCenter)) {
         // Header: black fade (no bar), big page title, and one liquid-glass capsule with the actions.
         Row(
@@ -444,18 +453,18 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                Modifier.size(48.dp).glassBubble(RoundedCornerShape(17.dp)).clickable { menuOpen = true },
+                Modifier.size(48.dp).glassBubble(RoundedCornerShape(17.dp)).clickable { if (inUser) UsersNav.back() else if (inWait) WaitNav.back() else menuOpen = true },
                 contentAlignment = Alignment.Center
-            ) { Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = AdminColors.Text, modifier = Modifier.size(23.dp)) }
+            ) { Icon(if (inside) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.Menu, contentDescription = if (inside) "Back" else "Menu", tint = AdminColors.Text, modifier = Modifier.size(23.dp)) }
             Spacer(Modifier.width(13.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (store.isAdmin) "CINEDOR · ADMIN" else "CINEDOR · MODERATOR",
+                        if (inUser) UsersNav.over else if (inWait) WaitNav.over else if (store.isAdmin) "CINEDOR · ADMIN" else "CINEDOR · MODERATOR",
                         color = AdminColors.Muted, fontWeight = FontWeight.Bold, fontSize = 10.sp, letterSpacing = 1.6.sp, maxLines = 1
                     )
                 }
-                Text(tab.label, color = AdminColors.Text, fontWeight = FontWeight.Black, fontSize = 25.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (inUser) UsersNav.title else if (inWait) WaitNav.title else tab.label, color = AdminColors.Text, fontWeight = FontWeight.Black, fontSize = 25.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Row(
                 Modifier.liquidGlass(RoundedCornerShape(50)).padding(horizontal = 4.dp, vertical = 2.dp),
@@ -483,7 +492,7 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
         AdminMenu(
             open = menuOpen, current = tab, pages = pages, config = cs.config.also { cs.tick },
             who = store.displayName.ifBlank { store.email.substringBefore('@') }.ifBlank { "Admin" }, isAdmin = store.isAdmin,
-            onPick = { tab = it; menuOpen = false },
+            onPick = { tab = it; UsersNav.at = UsersNav.At.ALL; WaitNav.home(); menuOpen = false },
             onLogout = { menuOpen = false; confirmLogout = true },
             onClose = { menuOpen = false }
         )
@@ -635,6 +644,7 @@ private fun DashboardScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, 
         // ---- Quick actions: round liquid-glass buttons
         val actions = listOf(
             Triple(Icons.Rounded.NotificationsActive, "Notify", AdminPage.NOTIFY),
+            Triple(Icons.Rounded.HourglassTop, "Waiting", AdminPage.WAITING),
             Triple(Icons.Rounded.Star, "New", AdminPage.NEW),
             Triple(Icons.Rounded.Campaign, "Ads", AdminPage.ADS),
             Triple(Icons.Rounded.WorkspacePremium, "Premium", AdminPage.PREMIUM),
@@ -684,7 +694,7 @@ private fun DashboardScreen(store: AdminStore, api: WorkerApi, cs: ConfigState, 
         if (AdminPage.USERS.allowed(store)) {
             Spacer(Modifier.height(5.dp))
             Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().solidGlass(RoundedCornerShape(24.dp))) {
-                ListRow(AdminPage.USERS.icon, "Users", "Countries, phones and app versions", AdminPage.USERS.tint) { onGo(AdminPage.USERS) }
+                ListRow(AdminPage.USERS.icon, "Users", "Accounts, controls, gifts and phones", AdminPage.USERS.tint) { onGo(AdminPage.USERS) }
             }
         }
 
@@ -858,14 +868,6 @@ private fun HistoryRow(h: JSONObject) {
 
 // =============================================================== notifications
 
-/** Channels offered as one-tap choices for Live TV notifications (any name can be typed too). */
-private val TV_CHANNEL_SUGGESTIONS = listOf(
-    "T Sports", "Gazi TV", "Ekhon TV", "DBC News", "ATN Bangla", "NTV",
-    "RTV", "Maasranga TV", "Bangla Vision", "Boishakhi TV", "Duronto TV", "Channel S",
-    "Ekushey TV", "Green TV", "Ananda TV", "Nexus TV", "Zee Bangla", "Star Jalsha HD",
-    "Sky Sports Premier League", "TNT Sports 1", "BBC News", "Sony Aath", "Colors Bangla", "ATN Bangla UK"
-)
-
 private data class AppPage(val key: String, val label: String, val title: String, val body: String, val icon: ImageVector)
 
 /** App pages a notification can open (cinedor://open?page=…). */
@@ -885,7 +887,7 @@ private val APP_PAGES = listOf(
 )
 
 @Composable
-private fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, cs: ConfigState, repo: ConfigRepo) {
+internal fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, cs: ConfigState, repo: ConfigRepo) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
@@ -907,6 +909,19 @@ private fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, c
     var image by remember { mutableStateOf("") }
     var link by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    // Live TV: the picked channel and the picture made from its logo (uploaded only when it is sent).
+    var tvPick by remember { mutableStateOf<com.example.data.remote.TvChannel?>(null) }
+    var tvCard by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(tvPick) {
+        tvCard = null
+        tvPick?.let { ch -> val logo = TvNotify.logo(context, ch); tvCard = withContext(kotlinx.coroutines.Dispatchers.Default) { TvNotify.card(ch.name, logo) } }
+    }
+    /** The picture that goes out: a link typed by hand first, then the poster, then the channel's card. */
+    suspend fun picture(): String = when {
+        target != "tv" -> selected?.poster ?: image
+        image.isNotBlank() -> image
+        else -> tvCard?.let { repo.uploadPoster(withContext(kotlinx.coroutines.Dispatchers.Default) { TvNotify.jpeg(it) }) }.orEmpty()
+    }
     var confirm by remember { mutableStateOf(false) }
     var noServer by remember { mutableStateOf(false) }
     var historyTick by remember { mutableIntStateOf(0) }
@@ -950,7 +965,7 @@ private fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, c
         SectionTitle("0 · Tap opens", "Anything in the app: a title, a live channel, a page, search or a website")
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ChoiceTile("Title", Icons.Rounded.Movie, target == "title") { target = "title"; link = selected?.appLink().orEmpty() }
-            ChoiceTile("Live TV", Icons.Rounded.LiveTv, target == "tv") { target = "tv"; collection = false; picks = emptyList(); selected = null; image = ""; link = "" }
+            ChoiceTile("Live TV", Icons.Rounded.LiveTv, target == "tv") { target = "tv"; collection = false; picks = emptyList(); selected = null; tvPick = null; image = ""; link = "" }
             ChoiceTile("Page", Icons.Rounded.PhoneAndroid, target == "page") { target = "page"; collection = false; picks = emptyList(); selected = null; image = ""; link = "" }
             ChoiceTile("Search", Icons.Rounded.Search, target == "search") { target = "search"; collection = false; picks = emptyList(); selected = null; link = "" }
             ChoiceTile("Web", Icons.Rounded.Language, target == "web") { target = "web"; collection = false; picks = emptyList(); selected = null; link = "" }
@@ -1027,24 +1042,14 @@ private fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, c
             }
             }
             "tv" -> {
-                SectionTitle("1 · Pick a channel", "Tapping the notification starts this channel")
+                SectionTitle("1 · Pick a channel", "Its logo becomes the picture. Tapping the notification starts the channel")
                 GlassCard(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
-                    AdminField("Channel name", targetText, { v ->
-                        targetText = v
-                        link = if (v.isBlank()) "" else "cinedor://tv?t=" + enc(v.trim())
-                    }, leading = Icons.Rounded.Search)
-                    Spacer(Modifier.height(6.dp))
-                    TV_CHANNEL_SUGGESTIONS.chunked(3).forEach { row ->
-                        Row(Modifier.padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            row.forEach { name ->
-                                Chip(name, targetText == name) {
-                                    targetText = name
-                                    link = "cinedor://tv?t=" + enc(name)
-                                    title = "$name এখন লাইভ"
-                                    body = "Cinedor-এ এখনই $name দেখুন — ফ্রি, 24/7।"
-                                }
-                            }
-                        }
+                    TvChannelPicker(cs.config, tvPick) { ch ->
+                        tvPick = ch
+                        image = ""
+                        link = TvNotify.link(ch)
+                        title = "${ch.name} এখন লাইভ"
+                        body = "Cinedor-এ এখনই ${ch.name} দেখুন — ফ্রি, 24/7।"
                     }
                 }
             }
@@ -1161,8 +1166,19 @@ private fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, c
                     Text("Cinedor · now", color = Color(0xFF555555), fontSize = 12.sp)
                 }
                 Spacer(Modifier.height(6.dp))
-                Text(title.ifBlank { "Title" }, color = Color(0xFF1B1B1B), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                Text(body.ifBlank { "Message" }, color = Color(0xFF333333), fontSize = 13.5.sp)
+                val channelCard = target == "tv" && tvPick != null && image.isBlank()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(title.ifBlank { "Title" }, color = Color(0xFF1B1B1B), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                        Text(body.ifBlank { "Message" }, color = Color(0xFF333333), fontSize = 13.5.sp)
+                    }
+                    // Exactly as the phones show it: the channel's card on the right.
+                    if (channelCard) Box(Modifier.padding(start = 12.dp).size(88.dp, 132.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFE2DCDE)), contentAlignment = Alignment.Center) {
+                        val card = tvCard
+                        if (card == null) CircularProgressIndicator(color = AdminColors.Red, modifier = Modifier.size(26.dp))
+                        else Image(card.asImageBitmap(), contentDescription = "Channel card", modifier = Modifier.fillMaxSize())
+                    }
+                }
                 if (collection && picks.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     // Same look as the opened notification: rows of five, the tenth marked "More"
@@ -1215,6 +1231,9 @@ private fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, c
             PrimaryButton("Notification", Modifier.weight(1f), busy = busy, icon = Icons.Rounded.Send) {
                 when {
                     title.isBlank() -> Toast.makeText(context, "Pick a poster or write a title", Toast.LENGTH_SHORT).show()
+                    target == "tv" && tvPick == null -> Toast.makeText(context, "Pick a channel first", Toast.LENGTH_SHORT).show()
+                    target == "tv" && cs.dirty && tvPick?.let { TvNotify.isAdded(it) } == true -> Toast.makeText(context, "Tap Publish first, so the phones get this channel", Toast.LENGTH_LONG).show()
+                    target == "tv" && tvCard == null -> Toast.makeText(context, "The logo is still loading", Toast.LENGTH_SHORT).show()
                     store.workerUrl.isBlank() -> noServer = true
                     else -> confirm = true
                 }
@@ -1222,6 +1241,8 @@ private fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, c
             SecondaryButton("Popup in app", Modifier.weight(1f), icon = Icons.Rounded.Widgets) {
                 when {
                     title.isBlank() -> Toast.makeText(context, "Pick a poster or write a title", Toast.LENGTH_SHORT).show()
+                    target == "tv" && tvPick == null -> Toast.makeText(context, "Pick a channel first", Toast.LENGTH_SHORT).show()
+                    target == "tv" && tvCard == null -> Toast.makeText(context, "The logo is still loading", Toast.LENGTH_SHORT).show()
                     cs.config == null -> Toast.makeText(context, "Settings are still loading", Toast.LENGTH_SHORT).show()
                     else -> popupConfirm = true
                 }
@@ -1252,20 +1273,23 @@ private fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, c
             text = { Text("\"$title\" will pop up for everyone the next time they open Cinedor (again every 24 hours until you turn it off in Popups).") },
             confirmButton = {
                 TextButton(enabled = !popupBusy, onClick = {
+                    popupBusy = true
+                    scope.launch {
+                        val pic = runCatching { picture() }.getOrElse {
+                            Toast.makeText(context, it.message ?: "Failed", Toast.LENGTH_LONG).show(); popupBusy = false; return@launch
+                        }
                     val sp = cs.section("spotlight")
                     sp.put("enabled", true)
                     sp.put("id", "spot-" + System.currentTimeMillis())
                     sp.put("title", title.trim())
                     sp.put("message", body.trim())
-                    sp.put("image", selected?.poster ?: image)
-                    sp.put("backdrop", selected?.backdrop ?: image)
+                    sp.put("image", pic)
+                    sp.put("backdrop", selected?.backdrop ?: pic)
                     sp.put("buttonText", "Watch now")
                     sp.put("buttonUrl", link.trim())
                     sp.put("showEveryHours", 24)
                     val text = cs.config?.toString(2).orEmpty()
-                    popupBusy = text.isNotBlank()
-                    if (text.isNotBlank()) scope.launch {
-                        runCatching { repo.save(text) }
+                        runCatching { if (text.isBlank()) error("Settings are still loading"); repo.save(text) }
                             .onSuccess {
                                 cs.dirty = false
                                 cs.tick++
@@ -1325,9 +1349,11 @@ private fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, c
                     confirm = false
                     busy = true
                     scope.launch {
+                        var sent = image
                         runCatching {
+                            if (!collection) sent = picture()
                             api.send(
-                                title.trim(), body.trim(), if (collection) "" else (selected?.poster ?: image), link.trim(),
+                                title.trim(), body.trim(), if (collection) "" else sent, link.trim(),
                                 images = if (collection) picks.map { it.poster } else emptyList()
                             )
                         }
@@ -1335,7 +1361,7 @@ private fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, c
                                 // The Worker saves a copy for the app's 🔔 inbox.
                                 val arr = runCatching { JSONArray(store.historyJson()) }.getOrDefault(JSONArray())
                                 val next = JSONArray().put(
-                                    JSONObject().put("title", title).put("body", body).put("image", image).put("at", System.currentTimeMillis())
+                                    JSONObject().put("title", title).put("body", body).put("image", if (target == "tv") sent else image).put("at", System.currentTimeMillis())
                                 )
                                 for (i in 0 until minOf(arr.length(), 29)) next.put(arr.get(i))
                                 store.saveHistory(next.toString())
