@@ -27,10 +27,15 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /** What one server has for a title: its languages, qualities and whether it plays. */
-class ServerInfo(val server: Int, val languages: List<String>, val qualities: List<String>, val plays: Boolean, val saves: Boolean)
+class ServerInfo(
+    val server: Int, val languages: List<String>, val qualities: List<String>, val plays: Boolean, val saves: Boolean,
+    /** 2160 or 1440 when it has a 2K or 4K video that plays or saves in the app, else 0. */
+    val sharp: Int = 0
+)
 class TitleInfo(val servers: List<ServerInfo>, val episodes: Int, val genres: List<String>, val story: String, val rating: String) {
     val plays: Boolean get() = servers.any { it.plays }
     val languages: List<String> get() = servers.flatMap { it.languages }.distinct()
+    val sharp: Int get() = servers.maxOfOrNull { it.sharp } ?: 0
 }
 
 /** One server's copy of a new title. [seen] = when this phone first noticed it (0 = it was there from the start). */
@@ -84,6 +89,8 @@ interface WaitSource {
     /** Server → its newest titles (18+ too); a server that didn't answer is missing. */
     suspend fun newest(config: JSONObject?): Map<Int, List<MediaItem>>
     suspend fun look(items: List<MediaItem>): TitleInfo
+    /** One page of a server's older titles; empty = the end, null = no answer. */
+    suspend fun page(config: JSONObject?, server: Int, page: Int): List<MediaItem>? = emptyList()
 
     companion object { @Volatile var now: WaitSource = LiveWait }
 }
@@ -110,6 +117,22 @@ internal object LiveWait : WaitSource {
         }
     }
 
+    override suspend fun page(config: JSONObject?, server: Int, page: Int): List<MediaItem>? = withContext(Dispatchers.IO) {
+        QualitySource.setUp(config)
+        withTimeoutOrNull(25_000L) {
+            when (server) {
+                1 -> listOf("movies", "tv").flatMap { api.filterCatalog(ContentSource.MOVIEBOX, it, "", "", page, false) }
+                2 -> Server2Client.list(page)
+                3 -> Server3Client.home(page)
+                4 -> Server4Client.home(page)
+                5 -> Server5Client.home(page)
+                6 -> Server6Client.home(page)
+                7 -> Server7Client.home(page)
+                else -> emptyList()
+            }
+        }
+    }
+
     override suspend fun look(items: List<MediaItem>): TitleInfo = withContext(Dispatchers.IO) {
         val detail = withTimeoutOrNull(15_000L) { runCatching { api.getDetails(items.first(), safeMode = false) }.getOrNull() }
         val seasons = detail?.seasons.orEmpty().filter { it.episodes.isNotEmpty() }
@@ -129,7 +152,8 @@ internal object LiveWait : WaitSource {
             ServerInfo(
                 n, (copies.map { TitleVersions.languageOf(it) } + said + if (n == 1) dubs else emptyList()).distinct().sortedBy { if (it == "Original") 0 else 1 },
                 own.map { QualityPlan.qualityName(it.second) }.distinct().sortedByDescending { QualityPlan.valueOf(it) }.take(5),
-                own.any { QualityPlan.watch(it.second) != QualityPlan.Watch.NO }, own.any { QualityPlan.save(it.second) != QualityPlan.Save.NO }
+                own.any { QualityPlan.watch(it.second) != QualityPlan.Watch.NO }, own.any { QualityPlan.save(it.second) != QualityPlan.Save.NO },
+                Ultra.best(own.map { it.second })
             )
         }
         TitleInfo(rows, seasons.sumOf { it.episodes.size }, detail?.item?.genres.orEmpty().ifEmpty { items.first().genres }, detail?.synopsis.orEmpty(), detail?.item?.rating.orEmpty())
@@ -188,8 +212,9 @@ internal class WaitAdmin(
 
     class Found(val cards: List<WaitCard>, val servers: Set<Int>)
 
-    suspend fun find(config: JSONObject?): Found {
-        val all = WaitSource.now.newest(config)
+    /** [had] = the servers' newest titles when they were just read. */
+    suspend fun find(config: JSONObject?, had: Map<Int, List<MediaItem>>? = null): Found {
+        val all = had ?: WaitSource.now.newest(config)
         val seen = notice(all)
         return Found(cards(all.values.flatten(), seen, rules(config)), all.keys)
     }

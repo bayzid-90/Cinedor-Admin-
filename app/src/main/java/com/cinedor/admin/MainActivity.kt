@@ -397,6 +397,7 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
                 AdminPage.FEEDBACK -> FeedbackScreen(cloud, store, api)
                 AdminPage.NEW -> NewUploadsScreen(store, api, cs, repo, openEntry)
                 AdminPage.WAITING -> WaitingScreen(store, api, cs, repo)
+                AdminPage.ULTRA -> UltraScreen(store, cs, repo)
                 AdminPage.NOTIFY -> NotifyScreen(store, api, cloud, cs, repo)
                 AdminPage.QUALITY -> QualityScreen(cs.config, cs.tick) { cfg ->
                     repo.save(cfg.toString(2))
@@ -440,7 +441,8 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
         // A page inside Users has its own title and a way back.
         val inUser = tab == AdminPage.USERS && UsersNav.at != UsersNav.At.ALL
         val inWait = tab == AdminPage.WAITING && WaitNav.at != WaitNav.At.LIST
-        val inside = inUser || inWait
+        val inUltra = tab == AdminPage.ULTRA && UltraNav.adding
+        val inside = inUser || inWait || inUltra
         Box(Modifier.align(Alignment.TopCenter)) {
         // Header: black fade (no bar), big page title, and one liquid-glass capsule with the actions.
         Row(
@@ -453,18 +455,18 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                Modifier.size(48.dp).glassBubble(RoundedCornerShape(17.dp)).clickable { if (inUser) UsersNav.back() else if (inWait) WaitNav.back() else menuOpen = true },
+                Modifier.size(48.dp).glassBubble(RoundedCornerShape(17.dp)).clickable { if (inUser) UsersNav.back() else if (inWait) WaitNav.back() else if (inUltra) UltraNav.adding = false else menuOpen = true },
                 contentAlignment = Alignment.Center
             ) { Icon(if (inside) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.Menu, contentDescription = if (inside) "Back" else "Menu", tint = AdminColors.Text, modifier = Modifier.size(23.dp)) }
             Spacer(Modifier.width(13.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (inUser) UsersNav.over else if (inWait) WaitNav.over else if (store.isAdmin) "CINEDOR · ADMIN" else "CINEDOR · MODERATOR",
+                        if (inUser) UsersNav.over else if (inWait) WaitNav.over else if (inUltra) "CINEDOR ULTRA" else if (store.isAdmin) "CINEDOR · ADMIN" else "CINEDOR · MODERATOR",
                         color = AdminColors.Muted, fontWeight = FontWeight.Bold, fontSize = 10.sp, letterSpacing = 1.6.sp, maxLines = 1
                     )
                 }
-                Text(if (inUser) UsersNav.title else if (inWait) WaitNav.title else tab.label, color = AdminColors.Text, fontWeight = FontWeight.Black, fontSize = 25.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (inUser) UsersNav.title else if (inWait) WaitNav.title else if (inUltra) "Add a title" else tab.label, color = AdminColors.Text, fontWeight = FontWeight.Black, fontSize = 25.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Row(
                 Modifier.liquidGlass(RoundedCornerShape(50)).padding(horizontal = 4.dp, vertical = 2.dp),

@@ -257,7 +257,8 @@ private fun BoxScope.ListPage(
     var kind by remember { mutableStateOf("All") }
     var sure by remember { mutableStateOf(false) }
     val next = remember(waiting, tick) { waiting.filter { it.why == Waiting.Why.WAITS && it.copies.any { c -> rules.autoFor(c.server, it.adult) } }.minOfOrNull { it.at } ?: 0L }
-    val kinds = listOf("All" to waiting, "Films" to waiting.filter { !it.adult && !it.series }, "Series" to waiting.filter { !it.adult && it.series }, "18+" to waiting.filter { it.adult })
+    val sharp = waiting.filter { (info[it.key]?.sharp ?: 0) >= 1440 && !it.adult }
+    val kinds = listOfNotNull("All" to waiting, ("4K / 2K" to sharp).takeIf { sharp.isNotEmpty() || kind == "4K / 2K" }, "Films" to waiting.filter { !it.adult && !it.series }, "Series" to waiting.filter { !it.adult && it.series }, "18+" to waiting.filter { it.adult })
     val shown = kinds.first { it.first == kind }.second
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 130.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -332,6 +333,7 @@ private fun WaitRow(c: WaitCard, i: TitleInfo?, config: JSONObject?, onYes: () -
                 Text(e?.optString("title").orEmpty().ifBlank { c.name }, color = AdminColors.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Small(kindText(c, i))
                 FlowRow(Modifier.padding(top = 6.dp, bottom = 6.dp), Arrangement.spacedBy(5.dp), Arrangement.spacedBy(5.dp), maxLines = 2) {
+                    if ((i?.sharp ?: 0) >= 1440) SharpTag(i!!.sharp)
                     c.servers.forEach { Tag(TitleVersions.displayName(it)) }
                     if (c.extra) Tag("New Dub", Violet)
                     (c.dubs + i?.languages.orEmpty().filter { it != "Original" }).distinct().take(4).ifEmpty { listOf(if (i == null) "" else "Original") }.filter { it.isNotBlank() }.forEach { Tag(it, Color(0xFFFF7A83)) }

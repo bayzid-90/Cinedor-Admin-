@@ -64,6 +64,7 @@ object AdminWatch {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         // title, text, tab the tap opens
         val messages = mutableListOf<Triple<String, String, String>>()
+        var later: (suspend () -> Unit)? = null
 
         // 1. Feedback and crash reports (newest first).
         if (store.can("feedback")) runCatching {
@@ -147,9 +148,12 @@ object AdminWatch {
             val repo = ConfigRepo(store, WorkerApi(store, auth), auth)
             val (from, text) = repo.load()
             val config = JSONObject(text)
+            val desk = WaitAdmin(context, store, repo)
+            // Cinedor Ultra is looked after by the owner's phone only, so the servers aren't asked by every moderator.
+            val ultra = from == "Firebase" && store.isAdmin && UltraAdmin.on(config)
+            val newest = if (ultra || from == "Firebase" && WaitAdmin.rules(config).on) WaitSource.now.newest(config) else emptyMap()
             if (from == "Firebase" && WaitAdmin.rules(config).on) {
-                val desk = WaitAdmin(context, store, repo)
-                val cards = desk.find(config).cards
+                val cards = desk.find(config, newest).cards
                 val local = ConfigState().also { it.config = config }
                 desk.keepBack(config, cards, local)
                 val hand = desk.again(cards, local.config).filter { it.waits && it.why != com.example.data.remote.Waiting.Why.SET_TIME }
@@ -159,6 +163,8 @@ object AdminWatch {
                 if (fresh.isNotEmpty()) messages += Triple("${hand.size} waiting for you", fresh.filter { !it.adult }.take(3).joinToString(", ") { it.name }.ifBlank { "Open Waiting to look at them" }, "waiting")
                 p.edit().putStringSet("waiting_told", hand.map { it.key }.toSet()).apply()
             }
+            // 7. 2K and 4K videos for Cinedor Ultra, after the messages are out.
+            if (ultra) later = { UltraAdmin(context, desk, repo).round(config, newest, 30, 6 * 60_000L) }
         }
 
         messages.forEachIndexed { i, (title, text, tab) ->
@@ -167,6 +173,7 @@ object AdminWatch {
         }
         newTitles.forEach { (item, server) -> AdminInbox.addTitle(context, item, server) }
         notifyDaily(context, newTitles)
+        runCatching { later?.invoke() }
     }
 
     /**
