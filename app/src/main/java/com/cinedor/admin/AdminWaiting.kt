@@ -98,20 +98,23 @@ interface WaitSource {
 internal object LiveWait : WaitSource {
     private val api by lazy { CinePulseApiClient() }
 
-    override suspend fun newest(config: JSONObject?): Map<Int, List<MediaItem>> = withContext(Dispatchers.IO) {
+    override suspend fun newest(config: JSONObject?): Map<Int, List<MediaItem>> = newest(config, adult = true)
+
+    /** [adult] = the servers' 18+ lists too. */
+    suspend fun newest(config: JSONObject?, adult: Boolean): Map<Int, List<MediaItem>> = withContext(Dispatchers.IO) {
         QualitySource.setUp(config)
         fun on(n: Int) = QualityPlans.serverOn(config, n)
         suspend fun ask(block: suspend () -> List<MediaItem>) = withTimeoutOrNull(20_000L) { runCatching { block() }.getOrNull() }.orEmpty()
-        suspend fun adult(block: suspend () -> List<MediaItem>) = ask { AdultRules.filter(block()) }
+        suspend fun adults(block: suspend () -> List<MediaItem>) = if (adult) ask { AdultRules.filter(block()) } else emptyList()
         coroutineScope {
             val jobs = ArrayList<Pair<Int, suspend () -> List<MediaItem>>>()
             for (c in listOf("movies", "tv")) jobs += 1 to suspend { ask { api.filterCatalog(ContentSource.MOVIEBOX, c, "", "", 1, false) } }
             jobs += 2 to suspend { ask { Server2Client.list(1) } }
-            if (on(3)) { jobs += 3 to suspend { ask { Server3Client.home(1) } }; jobs += 3 to suspend { adult { Server3Client.adult(1) } } }
-            if (on(4)) { jobs += 4 to suspend { ask { Server4Client.home(1) } }; jobs += 4 to suspend { adult { Server4Client.adult(1) } } }
-            if (on(5)) { jobs += 5 to suspend { ask { Server5Client.home(1) } }; jobs += 5 to suspend { adult { Server5Client.adult(1) } } }
-            if (on(6)) { jobs += 6 to suspend { ask { Server6Client.home(1) } }; jobs += 6 to suspend { adult { Server6Client.adult(1) } } }
-            if (on(7)) { jobs += 7 to suspend { ask { Server7Client.home(1) } }; jobs += 7 to suspend { adult { Server7Client.adult(1) } } }
+            if (on(3)) { jobs += 3 to suspend { ask { Server3Client.home(1) } }; jobs += 3 to suspend { adults { Server3Client.adult(1) } } }
+            if (on(4)) { jobs += 4 to suspend { ask { Server4Client.home(1) } }; jobs += 4 to suspend { adults { Server4Client.adult(1) } } }
+            if (on(5)) { jobs += 5 to suspend { ask { Server5Client.home(1) } }; jobs += 5 to suspend { adults { Server5Client.adult(1) } } }
+            if (on(6)) { jobs += 6 to suspend { ask { Server6Client.home(1) } }; jobs += 6 to suspend { adults { Server6Client.adult(1) } } }
+            if (on(7)) { jobs += 7 to suspend { ask { Server7Client.home(1) } }; jobs += 7 to suspend { adults { Server7Client.adult(1) } } }
             ApiServers.all.filter { it.works && it.news.isNotBlank() }.forEach { s -> jobs += s.n to suspend { ask { ApiServers.newest(s) } } }
             jobs.map { (n, f) -> async { n to f() } }.awaitAll().groupBy({ it.first }, { it.second }).mapValues { (_, l) -> l.flatten() }.filterValues { it.isNotEmpty() }
         }

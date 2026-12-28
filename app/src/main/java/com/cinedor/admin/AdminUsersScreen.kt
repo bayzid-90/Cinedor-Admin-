@@ -582,7 +582,8 @@ private fun Films(now: JSONArray, busy: Boolean, onSave: (JSONArray) -> Unit) {
     val list = remember { mutableStateListOf<JSONObject>().apply { for (i in 0 until now.length()) add(now.getJSONObject(i)) } }
     var q by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<List<PosterItem>>(emptyList()) }
-    LaunchedEffect(q) { if (q.length < 2) found = emptyList() else { kotlinx.coroutines.delay(500); found = runCatching { CinedorCatalog.search(q) }.getOrDefault(emptyList()).filter { it.inCinedor && it.poster.isNotBlank() }.take(20) } }
+    val settings = LocalSettings.current
+    LaunchedEffect(q) { if (q.length < 2) found = emptyList() else { kotlinx.coroutines.delay(500); found = runCatching { inTurns(TitleSource.now.search(settings, q).values) }.getOrDefault(emptyList()).filter { it.inCinedor && it.poster.isNotBlank() }.distinctBy { AdminWatch.titleKey(it.title) }.take(30) } }
     if (list.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), Arrangement.spacedBy(9.dp)) { list.toList().forEach { f -> Box(Modifier.clickable { list.remove(f) }) {
         coil.compose.AsyncImage(f.optString("p"), f.optString("t"), Modifier.size(72.dp, 108.dp).clip(RoundedCornerShape(13.dp)).background(AdminColors.Field), contentScale = ContentScale.Crop)
         Icon(Icons.Rounded.Cancel, "Remove", tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(20.dp))

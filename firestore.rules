@@ -19,6 +19,15 @@ service cloud.firestore {
         && p in staffDoc().perms;
     }
 
+    // Whoever was given a page that changes the app's settings (the settings are one document).
+    function editsSettings() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/staff/$(request.auth.uid))
+        && staffDoc().active == true
+        && staffDoc().perms.hasAny(['popups', 'ads', 'titles', 'waiting', 'ultra', 'links', 'sections', 'servers',
+          'api', 'quality', 'tv', 'music', 'community', 'brand']);
+    }
+
     match /staff/{uid} {
       allow read: if isAdmin() || (request.auth != null && request.auth.uid == uid);
       allow write: if isAdmin();
@@ -52,13 +61,13 @@ service cloud.firestore {
     // Posters uploaded from the Admin app (served to phones by the admin worker at /p/<id>)
     match /posters/{id} {
       allow read: if true;
-      allow write: if isAdmin() || hasPerm('popups');
+      allow write: if isAdmin() || editsSettings() || hasPerm('notify');
     }
 
     // App settings: popups, ads, maintenance, force update
     match /config/{id} {
       allow read: if true;
-      allow write: if isAdmin() || hasPerm('popups') || hasPerm('ads');
+      allow write: if isAdmin() || editsSettings();
     }
 
     // Plan codes ("plan": basic, pro, promax, lifetime; none = pro). With a Cinedor account the code belongs

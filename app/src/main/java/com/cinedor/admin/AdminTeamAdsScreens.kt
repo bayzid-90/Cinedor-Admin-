@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
@@ -116,17 +118,9 @@ fun TeamSection(team: TeamAdmin) {
                         }
                         StatusChip(active, "Active", "Off")
                     }
-                    STAFF_PERMS.forEach { (key, label) ->
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable {
-                            perms = if (key in perms) perms - key else perms + key
-                            scope.launch { runCatching { team.update(m.copy(perms = perms, active = active)) }.onFailure { Toast.makeText(context, it.message, Toast.LENGTH_LONG).show() } }
-                        }) {
-                            Checkbox(
-                                checked = key in perms, onCheckedChange = null,
-                                colors = CheckboxDefaults.colors(checkedColor = AdminColors.Red, uncheckedColor = AdminColors.Muted)
-                            )
-                            Text(label, color = AdminColors.Text, fontSize = 13.5.sp)
-                        }
+                    PermPicker(perms) {
+                        perms = it
+                        scope.launch { runCatching { team.update(m.copy(perms = perms, active = active)) }.onFailure { e -> Toast.makeText(context, e.message, Toast.LENGTH_LONG).show() } }
                     }
                     ToggleRow("Can sign in", null, active) {
                         active = it
@@ -150,21 +144,13 @@ fun TeamSection(team: TeamAdmin) {
             onDismissRequest = { if (!busy) adding = false },
             title = { Text("Add moderator") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("This creates their login. Share the email and password with them.", color = AdminColors.Muted, fontSize = 12.5.sp)
                     AdminField("Name", name, { name = it })
                     AdminField("Email", email, { email = it.trim() })
                     AdminField("Password (min 6)", password, { password = it })
                     Text("They can:", color = AdminColors.Text, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
-                    STAFF_PERMS.forEach { (key, label) ->
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable {
-                            perms = if (key in perms) perms - key else perms + key
-                        }) {
-                            Checkbox(checked = key in perms, onCheckedChange = null,
-                                colors = CheckboxDefaults.colors(checkedColor = AdminColors.Red, uncheckedColor = AdminColors.Muted))
-                            Text(label, color = AdminColors.Text, fontSize = 13.5.sp)
-                        }
-                    }
+                    PermPicker(perms) { perms = it }
                 }
             },
             confirmButton = {
@@ -515,5 +501,41 @@ fun PremiumCodesSection(team: TeamAdmin) {
                 }
             }
         }
+    }
+}
+
+/** Every page a moderator can be given, two in a row, with one tap for all of them. */
+@Composable
+private fun PermPicker(perms: Set<String>, onChange: (Set<String>) -> Unit) {
+    @Composable
+    fun Tick(label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+        Row(
+            modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 7.dp, horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(
+                checked = on, onCheckedChange = null,
+                colors = CheckboxDefaults.colors(checkedColor = AdminColors.Red, uncheckedColor = AdminColors.Muted)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(label, color = AdminColors.Text, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    val everything = StaffPerms.all.all { it in perms }
+    Column(Modifier.padding(top = 6.dp)) {
+        Tick("Everything below", everything, Modifier.fillMaxWidth()) { onChange(if (everything) emptySet() else StaffPerms.all.toSet()) }
+        StaffPerms.groups.forEach { (group, list) ->
+            Text(
+                group.uppercase(), color = AdminColors.Muted, fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+            )
+            list.chunked(2).forEach { two ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    two.forEach { (key, label) -> Tick(label, key in perms, Modifier.weight(1f)) { onChange(if (key in perms) perms - key else perms + key) } }
+                    if (two.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+        Text("App control, Login system, Team and Settings stay with you.", color = AdminColors.Muted, fontSize = 11.5.sp, modifier = Modifier.padding(top = 8.dp))
     }
 }

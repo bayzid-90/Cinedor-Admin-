@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKeys
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -71,7 +72,7 @@ class AdminStore(context: Context) {
         get() = prefs.getString("role", "admin").orEmpty()
         set(v) = prefs.edit().putString("role", v).apply()
     var perms: Set<String>
-        get() = prefs.getStringSet("perms", emptySet()).orEmpty()
+        get() = StaffPerms.expand(prefs.getStringSet("perms", emptySet()).orEmpty())
         set(v) = prefs.edit().putStringSet("perms", v).apply()
     var displayName: String
         get() = prefs.getString("display_name", "").orEmpty()
@@ -230,6 +231,11 @@ class WorkerApi(private val store: AdminStore, private val auth: AdminAuth) {
             JSONObject().put("title", title).put("body", body).put("image", image).put("link", link).put("topic", topic)
                 .put("images", JSONArray(images))
         ).optString("id")
+    }
+
+    /** A silent message to the phones: "the settings changed, read them again". */
+    suspend fun settingsChanged() = withContext(Dispatchers.IO) {
+        if (store.workerUrl.isNotBlank()) call("/refresh", "POST", JSONObject())
     }
 
     suspend fun loadConfig(): Pair<String, String> = withContext(Dispatchers.IO) {
@@ -395,9 +401,16 @@ class ConfigRepo(private val store: AdminStore, private val worker: WorkerApi, p
             )
         }
         saveFirestore(text)
+        // Phones that have the app open read the new settings at once. Saving never waits for it.
+        tellPhones()
         // Older app versions read the GitHub file: update it too when a token is set (optional).
         if (store.githubToken.isNotBlank()) runCatching { saveGithub(text) }
         "Firebase"
+    }
+
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+    private fun tellPhones() {
+        kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) { runCatching { worker.settingsChanged() } }
     }
 
     private fun saveGithub(text: String): String {
@@ -977,15 +990,46 @@ fun planName(wire: String): String = PLANS.firstOrNull { it.first == wire }?.sec
 /** Lifetime is a code of a hundred years. */
 const val LIFETIME_DAYS = 36_500
 
-/** What a moderator can be allowed to do. */
-val STAFF_PERMS = listOf(
-    "notify" to "Send notifications",
-    "popups" to "Edit popups & features",
-    "ads" to "Manage ads",
-    "feedback" to "Answer feedback",
-    "users" to "See users & countries",
-    "premium" to "Make Premium codes"
-)
+/** What a moderator can be allowed to do, in the groups of the side menu. */
+object StaffPerms {
+    val groups: List<Pair<String, List<Pair<String, String>>>> = listOf(
+        "Main" to listOf(
+            "titles" to "New uploads & poster edits",
+            "waiting" to "Waiting",
+            "ultra" to "Cinedor Ultra",
+            "notify" to "Send notifications",
+            "feedback" to "Answer feedback",
+            "users" to "See users & countries"
+        ),
+        "Earn" to listOf(
+            "premium" to "Make Premium codes",
+            "ads" to "Ads & sponsored",
+            "links" to "Poster links"
+        ),
+        "App" to listOf(
+            "popups" to "Popups",
+            "sections" to "App sections",
+            "servers" to "Servers",
+            "api" to "API servers",
+            "quality" to "Quality",
+            "tv" to "Live TV",
+            "music" to "Music",
+            "community" to "Community",
+            "brand" to "Cinedor voice"
+        )
+    )
+    val all: List<String> = groups.flatMap { g -> g.second.map { it.first } }
+
+    /** Written with every list saved since each page has its own permission. */
+    private const val MARK = "v2"
+
+    /** "Popups" used to include New uploads, Waiting and Ultra, and "ads" the poster links: whoever had them keeps them. */
+    fun expand(saved: Set<String>): Set<String> =
+        if (MARK in saved) saved - MARK
+        else saved + (if ("popups" in saved) setOf("titles", "waiting", "ultra") else emptySet()) + (if ("ads" in saved) setOf("links") else emptySet())
+
+    fun toSave(perms: Set<String>): Set<String> = perms + MARK
+}
 
 class TeamAdmin(private val store: AdminStore, private val auth: AdminAuth) {
     private val docs = "https://firestore.googleapis.com/v1/projects/cinedor-60aac/databases/(default)/documents"
@@ -1011,14 +1055,14 @@ class TeamAdmin(private val store: AdminStore, private val auth: AdminAuth) {
                 uid = d.optString("name").substringAfterLast('/'),
                 name = f?.optJSONObject("name")?.optString("stringValue").orEmpty(),
                 email = f?.optJSONObject("email")?.optString("stringValue").orEmpty(),
-                perms = if (pa == null) emptySet() else (0 until pa.length()).mapNotNull { pa.optJSONObject(it)?.optString("stringValue") }.toSet(),
+                perms = if (pa == null) emptySet() else (0 until pa.length()).mapNotNull { pa.optJSONObject(it)?.optString("stringValue") }.toSet().let(StaffPerms::expand),
                 active = f?.optJSONObject("active")?.optBoolean("booleanValue") == true
             )
         }
     }
 
     private fun saveStaff(m: StaffMember) {
-        val perms = JSONArray(); m.perms.forEach { perms.put(s(it)) }
+        val perms = JSONArray(); StaffPerms.toSave(m.perms).forEach { perms.put(s(it)) }
         val fields = JSONObject()
             .put("name", s(m.name)).put("email", s(m.email))
             .put("perms", JSONObject().put("arrayValue", JSONObject().put("values", perms)))

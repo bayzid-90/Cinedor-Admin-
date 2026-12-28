@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -389,7 +390,7 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
     val haze = remember { HazeState() }
     val density = androidx.compose.ui.platform.LocalDensity.current
     var topBarHeight by remember { mutableStateOf(96.dp) }
-    CompositionLocalProvider(AdminGlass.LocalHaze provides haze) {
+    CompositionLocalProvider(AdminGlass.LocalHaze provides haze, LocalSettings provides cs.config) {
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().padding(top = topBarHeight).hazeSource(haze)) {
             when (tab) {
@@ -932,10 +933,10 @@ internal fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, 
     // Titles from the Cinedor app itself (falls back to TMDB only if the app's server gives nothing).
     LaunchedEffect(query, feed, server) {
         loadingPosters = true
-        val s2 = cs.config?.optString("server2Url").orEmpty().split(',').first().trim().ifBlank { Server2Posters.DEFAULT }
-        posters = if (server == 2) {
+        posters = if (server != 1) {
             if (query.isNotBlank()) delay(400)
-            Server2Posters.load(s2, query)
+            runCatching { if (query.isBlank()) TitleSource.now.page(cs.config, server, 1) else TitleSource.now.search(cs.config, query.trim())[server].orEmpty() }
+                .getOrDefault(emptyList()).distinctBy { it.type + it.id }
         } else if (query.isBlank()) {
             val list = if (feed == "new") CinedorCatalog.latest() else CinedorCatalog.trending()
             list.ifEmpty { PosterSource.trending() }
@@ -980,10 +981,7 @@ internal fun NotifyScreen(store: AdminStore, api: WorkerApi, cloud: CloudAdmin, 
                 Seg("One title", !collection) { collection = false; picks = emptyList() }
                 Seg("Collection · 10", collection) { collection = true; selected = null; picks = emptyList() }
             }
-            SegmentedBar(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                Seg("Server 1", server == 1) { server = 1 }
-                Seg("Server 2", server == 2) { server = 2 }
-            }
+            ServerPicker(TitleServers.on(cs.config).filter { TitleServers.canList(cs.config, it.n) }, server, null, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { server = it }
             Box(Modifier.padding(horizontal = 16.dp)) {
                 AdminField("Search movies & series", query, { query = it }, leading = Icons.Rounded.Search)
             }
@@ -1629,6 +1627,7 @@ private fun SystemScreen(page: AdminPage, store: AdminStore, api: WorkerApi, cs:
                     })
                 }
                 if (page == AdminPage.API) ApiServersEditor(root) { cs.changed() }
+                if (page == AdminPage.COMMUNITY) CommunityEditor(root) { cs.changed() }
                 // The other servers (shown in the app as Cinedor 3 to 7): their links and an on / off switch each.
                 var srvTick by remember { mutableIntStateOf(0) }
                 val serversOn = remember(cs.tick) { root.optJSONObject("serversOn") ?: JSONObject().also { root.put("serversOn", it) } }
@@ -1866,18 +1865,6 @@ private fun SystemScreen(page: AdminPage, store: AdminStore, api: WorkerApi, cs:
                         }
                     }
                 }
-                // Community links shown in the app's About page ("Join the Cinedor family").
-                val social = cs.section("social")
-                var tgChannel by remember { mutableStateOf(social.optString("telegram", "https://t.me/cinedorbd")) }
-                var tgGroup by remember { mutableStateOf(social.optString("telegramGroup", "https://t.me/+ZugC8jtFLA40NDQ1")) }
-                var fbPage by remember { mutableStateOf(social.optString("facebookPage", "https://www.facebook.com/share/14xMMKwGXhN/")) }
-                var fbGroup by remember { mutableStateOf(social.optString("facebookGroup", "https://www.facebook.com/share/g/1HLZR9KBGH/")) }
-                if (page == AdminPage.BRAND) SheetCard(Icons.Rounded.Groups, Color(0xFF229ED9), "Community links", "Shown in the app's About page (empty = built-in link)") {
-                    AdminField("Telegram channel link", tgChannel, { tgChannel = it.trim(); social.put("telegram", tgChannel); cs.changed() })
-                    AdminField("Telegram group link", tgGroup, { tgGroup = it.trim(); social.put("telegramGroup", tgGroup); cs.changed() })
-                    AdminField("Facebook page link", fbPage, { fbPage = it.trim(); social.put("facebookPage", fbPage); cs.changed() })
-                    AdminField("Facebook group link", fbGroup, { fbGroup = it.trim(); social.put("facebookGroup", fbGroup); cs.changed() })
-                }
                 // Accounts in the phone app (Google / email). Off = the app works as before, nobody loses anything.
                 val login = cs.section("login")
                 var loginOn by remember { mutableStateOf(login.optBoolean("enabled", false)) }
@@ -1976,8 +1963,44 @@ private val ServerBlue = Color(0xFF3B82F6)
 private val ServerGreen = Color(0xFF10B981)
 private val Violet = Color(0xFF8B5CF6)
 
+private fun serverColor(n: Int): Color = when (n) {
+    1 -> ServerBlue
+    2 -> ServerGreen
+    3 -> Color(0xFFF59E0B)
+    4 -> Color(0xFF14B8A6)
+    5 -> Color(0xFFA855F7)
+    6 -> Color(0xFFEC4899)
+    7 -> Color(0xFFF97316)
+    else -> Color(0xFF64748B)
+}
+
+/** One row of pills, a pill for each server; it slides when there are many. [count] null = no "All" and no numbers. */
+@Composable
+private fun ServerPicker(servers: List<TitleServer>, picked: Int, count: ((Int) -> Int)?, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
+    Row(
+        modifier.liquidGlass(RoundedCornerShape(50)).padding(4.dp).clip(RoundedCornerShape(50)).horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ((if (count != null) listOf(TitleServer(0, "All")) else emptyList()) + servers).forEach { s ->
+            val on = s.n == picked
+            Row(
+                Modifier.height(40.dp)
+                    .then(if (on) Modifier.whiteGlass(RoundedCornerShape(50)) else Modifier.clip(RoundedCornerShape(50)))
+                    .clickable { onPick(s.n) }.padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(s.name, color = if (on) Color.Black else AdminColors.Muted, fontSize = 12.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1)
+                if (count != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(count(s.n).toString(), color = if (on) Color(0x99000000) else AdminColors.Muted.copy(alpha = 0.7f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
 /**
- * Everything new on Server 1 (added in the last 24 hours) and Server 2 (newest uploads):
+ * The newest titles of every server that is on (18+ ones only in Waiting):
  * a big banner for the newest title, then a poster grid. Each title has one-tap buttons to
  * send it as a notification to every phone or show it as a popup in the app.
  */
@@ -1991,7 +2014,12 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
     var entries by remember { mutableStateOf<List<NewEntry>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var reloadTick by remember { mutableIntStateOf(0) }
-    var server by remember { mutableIntStateOf(0) } // 0 = both
+    var server by remember { mutableIntStateOf(0) } // 0 = all
+    val servers = TitleServers.on(cs.config)
+    // Older titles, page by page: how far each server was read, and which have no more.
+    val pages = remember { androidx.compose.runtime.mutableStateMapOf<Int, Int>() }
+    val ended = remember { androidx.compose.runtime.mutableStateMapOf<Int, Boolean>() }
+    var loadingMore by remember { mutableStateOf(false) }
     var kind by remember { mutableStateOf("all") }
     // Opened from a new-title alert or the notification box: that title's card shows straight away.
     var selected by remember(openTitle) { mutableStateOf(openTitle) }
@@ -2015,20 +2043,15 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
         if (q.length < 2) { results = emptyList(); searching = false; return@LaunchedEffect }
         searching = true
         kotlinx.coroutines.delay(450)
-        val s2 = cs.config?.optString("server2Url").orEmpty().split(',').first().trim().ifBlank { Server2Posters.DEFAULT }
-        val found = kotlinx.coroutines.coroutineScope {
-            val a = async { runCatching { CinedorCatalog.search(q) }.getOrDefault(emptyList()).map { NewEntry(it, 1) } }
-            val b = async { runCatching { Server2Posters.load(s2, q) }.getOrDefault(emptyList()).map { NewEntry(it, 2) } }
-            val one = a.await()
-            val two = b.await()
-            buildList {
-                for (i in 0 until maxOf(one.size, two.size)) {
-                    one.getOrNull(i)?.let { add(it) }
-                    two.getOrNull(i)?.let { add(it) }
-                }
-            }
+        fun show(by: Map<Int, List<PosterItem>>) {
+            val found = inTurns(by.map { (n, l) -> l.map { NewEntry(it, n) } })
+            results = found.groupBy { it.key }.values.map { same -> same.first().copy(servers = same.map { it.server }.toSet()) }
         }
-        results = found.groupBy { it.key }.values.map { same -> same.first().copy(servers = same.map { it.server }.toSet()) }
+        // Server 1 and 2 answer first; the others follow when the slowest one is done.
+        val quick = launch { runCatching { TitleSource.now.quick(cs.config, q) }.getOrNull()?.let { show(it) } }
+        val all = runCatching { TitleSource.now.search(cs.config, q) }.getOrDefault(emptyMap())
+        quick.cancel()
+        if (all.isNotEmpty() || results.isEmpty()) show(all)
         searching = false
     }
 
@@ -2068,7 +2091,7 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
             savingEdit = false
         }
     }
-    val canEdit = store.can("popups")
+    val canEdit = store.can("titles")
 
     /** Pin to the top of the app's Home / put in the big poster slider (one tap, saved at once). */
     fun toggleList(e: NewEntry, list: String) {
@@ -2108,22 +2131,35 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
             savingEdit = false
         }
     }
+    /** The next page of the chosen server, or of all of them. */
+    fun loadMore() {
+        if (loadingMore || loading) return
+        val ask = (if (server == 0) servers.map { it.n } else listOf(server)).filter { it !in ended }
+        loadingMore = true
+        scope.launch {
+            val got = kotlinx.coroutines.coroutineScope {
+                ask.map { n -> async { n to runCatching { TitleSource.now.page(cs.config, n, (pages[n] ?: 1) + 1) }.getOrDefault(emptyList()) } }.map { it.await() }
+            }
+            got.forEach { (n, l) -> if (l.isEmpty()) ended[n] = true else pages[n] = (pages[n] ?: 1) + 1 }
+            val older = got.map { (n, l) -> l.map { NewEntry(it, n) } }.let { inTurns(it) }.groupBy { it.key }
+            // A title that is there already only gets the badge of the other server.
+            val had = entries.map { e -> older[e.key]?.let { same -> e.copy(servers = e.servers + same.map { it.server }) } ?: e }
+            val keys = entries.map { it.key }.toSet()
+            entries = had + older.filterKeys { it !in keys }.values.map { same -> same.first().copy(servers = same.map { it.server }.toSet()) }
+            loadingMore = false
+        }
+    }
     fun isPinnedE(e: NewEntry) = TitleEdits.isPinned(cs.config, e.raw.title)
     fun inCarouselE(e: NewEntry) = TitleEdits.inCarousel(cs.config, e.raw.title)
 
     LaunchedEffect(reloadTick, cs.config) {
         loading = true
-        val s2 = cs.config?.optString("server2Url").orEmpty().split(',').first().trim().ifBlank { Server2Posters.DEFAULT }
-        val one = runCatching { CinedorCatalog.latest() }.getOrDefault(emptyList()).map { NewEntry(it, 1) }
-        val two = runCatching { Server2Posters.newest(s2) }.getOrDefault(emptyList()).map { NewEntry(it, 2) }
-        val interleaved = buildList {
-            for (i in 0 until maxOf(one.size, two.size)) {
-                two.getOrNull(i)?.let { add(it) }
-                one.getOrNull(i)?.let { add(it) }
-            }
-        }
-        // One card per title: a title on both servers (or under two addresses) shows once,
-        // with both server badges.
+        val interleaved = runCatching { TitleSource.now.newest(cs.config) }.getOrDefault(emptyMap())
+            .map { (n, l) -> l.map { NewEntry(it, n) } }.let { inTurns(it) }
+        pages.clear()
+        ended.clear()
+        // One card per title: a title on many servers (or under two addresses) shows once,
+        // with the badge of each server.
         val mixed = interleaved.groupBy { it.key }.values.map { same ->
             same.first().copy(servers = same.map { it.server }.toSet())
         }
@@ -2144,7 +2180,7 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
     val searchMode = searchOpen && query.trim().length >= 2
     val pinnedList = if (kind == "pinned") {
         (TitleEdits.listed(cs.config, "pinned") + TitleEdits.listed(cs.config, "carousel"))
-            .map { NewEntry(it, if (it.src == "movielinkbd") 2 else 1) }
+            .map { NewEntry(it, it.serverNumber()) }
             .distinctBy { it.key }
     } else emptyList()
     val shown = (if (searchMode) results else if (kind == "pinned") pinnedList else entries)
@@ -2208,7 +2244,7 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (loading) "Checking both servers…" else if (freshCount > 0) "$freshCount new since you last looked" else "You're all caught up",
+                        if (loading) "Checking every server…" else if (freshCount > 0) "$freshCount new since you last looked" else "You're all caught up",
                         color = AdminColors.Muted, fontSize = 12.5.sp
                     )
                 }
@@ -2216,8 +2252,8 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
                         "TOTAL" to entries.size.toString(),
-                        "SERVER 1" to entries.count { 1 in it.servers }.toString(),
-                        "SERVER 2" to entries.count { 2 in it.servers }.toString()
+                        "NEW" to freshCount.toString(),
+                        "SERVERS" to servers.count { s -> entries.any { s.n in it.servers } }.toString()
                     ).forEach { (label, value) ->
                         Column(Modifier.weight(1f).solidGlass(RoundedCornerShape(20.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
                             Text(label, color = AdminColors.Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
@@ -2231,11 +2267,8 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
         item(span = { full }) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SegmentedBar(Modifier.weight(1f)) {
-                        Seg("Both", server == 0) { server = 0 }
-                        Seg("Server 1", server == 1) { server = 1 }
-                        Seg("Server 2", server == 2) { server = 2 }
-                    }
+                    val from = if (searchMode) results else entries
+                    ServerPicker(servers, server, { n -> if (n == 0) from.size else from.count { n in it.servers } }, Modifier.weight(1f)) { server = it }
                     Spacer(Modifier.width(8.dp))
                     Box(
                         Modifier.size(48.dp).liquidGlass(CircleShape).clickable { if (!loading) reloadTick++ },
@@ -2255,9 +2288,9 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
                     AdminField("Search any title", query, { query = it.take(80) }, leading = Icons.Rounded.Search)
                     Text(
                         when {
-                            query.trim().length < 2 -> "Type a name: results come from Server 1 and Server 2. Tap a poster to edit it."
-                            searching -> "Searching both servers…"
-                            else -> "${results.size} found"
+                            query.trim().length < 2 -> "Type a name: every server is searched. Tap a poster to edit it."
+                            searching -> "Searching every server…"
+                            else -> "${shown.size} found"
                         },
                         color = AdminColors.Muted, fontSize = 12.sp
                     )
@@ -2302,8 +2335,9 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
         } else if (shown.isEmpty()) {
             item(span = { full }) {
                 GlassCard(Modifier.fillMaxWidth()) {
-                    Text("Nothing new here right now.", color = AdminColors.Text, fontWeight = FontWeight.Bold)
-                    Text("New movies and series show up here (and as notifications) as soon as they're added.", color = AdminColors.Muted, fontSize = 12.sp)
+                    val silent = server != 0 && !TitleServers.canList(cs.config, server)
+                    Text(if (silent) "${TitleServers.name(cs.config, server)} has no new list link" else "Nothing new here right now.", color = AdminColors.Text, fontWeight = FontWeight.Bold)
+                    Text(if (silent) "Add it in API servers to see its titles here." else "New movies and series show up here as soon as they're added.", color = AdminColors.Muted, fontSize = 12.sp)
                 }
             }
         } else {
@@ -2332,7 +2366,7 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
                     )
                     Row(Modifier.align(Alignment.TopStart).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Pill(if (hero.key !in seenBefore) "NEW" else "LATEST", AdminColors.Red)
-                        hero.servers.sorted().forEach { sv -> Pill("Server $sv", if (sv == 1) ServerBlue else ServerGreen) }
+                        hero.servers.sorted().forEach { sv -> Pill(TitleServers.name(cs.config, sv), serverColor(sv)) }
                         Pill(agoText(firstSeen[hero.key]), Color.Black.copy(alpha = 0.55f))
                     }
                     Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
@@ -2381,6 +2415,9 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
                     onCarousel = { toggleList(e, "carousel") }
                 )
             }
+            if (kind != "pinned" && (if (server == 0) servers.any { it.n !in ended } else server !in ended)) item(span = { full }, key = "more") {
+                SecondaryButton(if (loadingMore) "Loading…" else "Load more", Modifier.fillMaxWidth(), icon = Icons.Rounded.ExpandMore) { loadMore() }
+            }
         }
     }
 
@@ -2414,7 +2451,7 @@ private fun NewUploadsScreen(store: AdminStore, api: WorkerApi, cs: ConfigState,
                     )
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to AdminColors.Card)))
                     Row(Modifier.align(Alignment.TopStart).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        sel.servers.sorted().forEach { sv -> Pill("Server $sv", if (sv == 1) ServerBlue else ServerGreen) }
+                        sel.servers.sorted().forEach { sv -> Pill(TitleServers.name(cs.config, sv), serverColor(sv)) }
                         Pill(agoText(firstSeen[sel.key]), Color.Black.copy(alpha = 0.55f))
                     }
                 }
@@ -2626,13 +2663,13 @@ private fun NewPosterCard(
             )
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color(0xE6000000))))
             Row(Modifier.align(Alignment.TopStart).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                e.servers.sorted().forEach { sv ->
+                e.servers.sorted().take(4).forEach { sv ->
                     Text(
-                        "S$sv",
+                        if (sv < 8) "S$sv" else "API",
                         color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Black,
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(if (sv == 1) ServerBlue else ServerGreen)
+                            .background(serverColor(sv))
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }

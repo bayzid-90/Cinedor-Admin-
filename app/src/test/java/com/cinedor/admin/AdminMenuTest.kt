@@ -44,7 +44,7 @@ class AdminMenuTest {
         private var installed = false
         private fun s(v: String) = JSONObject().put("stringValue", v)
         private val config = JSONObject("""{"premium":{"enabled":true},"community":{"enabled":true},"announcement":{"enabled":false},
-            "premiumSystem":{"enabled":true},"posterLink":{"enabled":true,"link":"https://t.me/cinedorbd"},"pinned":[{},{},{}]}""")
+            "premiumSystem":{"enabled":true},"posterLink":{"enabled":true,"link":"https://t.me/cinedorbd"},"pinned":[{},{},{}],"apiServers":[{"n":8,"name":"Cinedor1","link":"https://api.example.com/x","on":true,"news":"https://api.example.com/new"},{"n":9,"name":"Off one","link":"https://b.example.com/x","on":false}]}""")
 
         private fun answer(u: String, body: String): Pair<Int, String> = when {
             "securetoken" in u -> 200 to JSONObject().put("id_token", "t").put("expires_in", "3600").put("refresh_token", "test")
@@ -55,6 +55,9 @@ class AdminMenuTest {
                 if (body.isNotBlank()) saved += JSONObject(body).getJSONObject("fields").getJSONObject("json").getString("stringValue")
                 200 to JSONObject().put("fields", JSONObject().put("json", s(config.toString()))).toString()
             }
+            "/staff?" in u -> 200 to JSONObject().put("documents", JSONArray().put(JSONObject().put("name", "x/staff/m1").put("fields", JSONObject()
+                .put("name", s("Rafi")).put("email", s("rafi@example.com")).put("active", JSONObject().put("booleanValue", true))
+                .put("perms", JSONObject().put("arrayValue", JSONObject().put("values", JSONArray(listOf("popups", "feedback").map { s(it) }))))))).toString()
             ":runQuery" in u -> 200 to "[]"
             else -> 404 to "{}"
         }
@@ -79,6 +82,7 @@ class AdminMenuTest {
         // Once per run: it stays from one test to the next.
         runCatching { androidx.work.WorkManager.initialize(ApplicationProvider.getApplicationContext(), androidx.work.Configuration.Builder().build()) }
         saved.clear()
+        TitleSource.now = Titles
         if (!installed) {
             installed = true
             URL.setURLStreamHandlerFactory { p ->
@@ -87,7 +91,23 @@ class AdminMenuTest {
         }
     }
 
-    @org.junit.After fun leave() { AdminStore.sharedPrefs(ApplicationProvider.getApplicationContext<Context>()).edit().clear().commit() }
+    @org.junit.After fun leave() { AdminStore.sharedPrefs(ApplicationProvider.getApplicationContext<Context>()).edit().clear().commit(); TitleSource.now = EveryServer }
+
+    /** Made-up servers: one title is on two of them, and each has one page of older titles. */
+    private object Titles : TitleSource {
+        private val art = System.getenv("POSTER_DIR") ?: "/tmp/claude-0/-home-user/1b8995e6-efb2-5581-937b-497591c6ea39/scratchpad/realp"
+        private fun t(n: Int, name: String, pic: Int) = PosterItem(
+            id = (name + n).hashCode().toLong(), title = name, year = "2026", type = if (pic % 2 == 0) "Movie" else "Series", poster = "file://$art/p$pic.png",
+            backdrop = "file://$art/p$pic.png", overview = "", rating = 0.0, cid = "$n-$name",
+            src = mapOf(1 to "moviebox", 2 to "movielinkbd", 3 to "movienest", 6 to com.example.data.remote.Server6Client.SOURCE, 7 to com.example.data.remote.Server7Client.SOURCE)[n] ?: "api$n", path = "/x"
+        )
+        override suspend fun newest(config: JSONObject?) = mapOf(
+            1 to listOf(t(1, "First Film", 0), t(1, "Second Show", 1)), 2 to listOf(t(2, "First Film (2026)", 0), t(2, "Third Film", 2)),
+            3 to listOf(t(3, "Fourth Show", 3)), 6 to listOf(t(6, "Fifth Film", 4)), 8 to listOf(t(8, "Sixth Show", 5))
+        )
+        override suspend fun page(config: JSONObject?, server: Int, page: Int) = if (page == 2 && server < 8) listOf(t(server, "Older $server", server % 6)) else emptyList()
+        override suspend fun search(config: JSONObject?, text: String) = mapOf(3 to listOf(t(3, "Found Three", 3)), 8 to listOf(t(8, "Found Api", 5)))
+    }
 
     private fun idle(times: Int = 12) = repeat(times) {
         Thread.sleep(15); Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100))
@@ -110,10 +130,11 @@ class AdminMenuTest {
         tap(nodes(a).lastOrNull { n -> n.words().any { it == text } && n.config.getOrNull(SemanticsActions.OnClick) != null })
 
     private fun shot(a: MainActivity, name: String) {
-        val dir = System.getenv("SCREENSHOT_DIR") ?: return
         val v = a.window.decorView
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
-        v.draw(Canvas(b))
+        // Drawn twice: pictures only start loading once they have been laid out.
+        v.draw(Canvas(b)); idle(if (name.startsWith("new_")) 60 else 1); v.draw(Canvas(b))
+        val dir = System.getenv("SCREENSHOT_DIR") ?: return
         File(dir, "admin2_$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
@@ -159,6 +180,53 @@ class AdminMenuTest {
         a.onBackPressedDispatcher.onBackPressed(); idle()
         assertTrue(has(a, "ALL DOWNLOADS"))
         assertFalse(a.isFinishing)
+    }
+
+    @Test fun newUploadsShowsEveryServer() = open(null) { a ->
+        tap(a, "Menu"); tap(tag(a, "menu_NEW")); idle(120)
+        assertEquals(listOf("Server 1", "Server 2", "Server 3", "Server 6", "Server 7", "Cinedor1"), TitleServers.on(config).map { it.name })
+        shot(a, "new_all")
+        assertTrue(nodes(a).flatMap { it.words() }.toString(), has(a, "All new titles · 6"))
+        listOf("Server 3", "Server 6", "Cinedor1").forEach { assertTrue(it, has(a, it)) }
+        assertFalse(has(a, "Off one"))
+        fun pick(name: String) = tap(nodes(a).first { n -> n.words().firstOrNull() == name && n.words().size == 2 && n.config.getOrNull(SemanticsActions.OnClick) != null })
+        pick("Cinedor1")
+        shot(a, "new_api")
+        assertTrue(nodes(a).flatMap { it.words() }.toString(), has(a, "All new titles · 1")); assertTrue(has(a, "Sixth Show"))
+        pick("Server 2")
+        assertTrue(has(a, "All new titles · 2"))
+    }
+
+    @Test fun savedTitlesKnowTheirServer() {
+        com.example.data.remote.ConsoleSource.parse(config.toString())
+        fun of(src: String) = PosterItem(1, "X", "", "Movie", "", "", "", 0.0, "1", src).serverNumber()
+        assertEquals(listOf(1, 1, 2, 3, 4), listOf("", "moviebox", "movielinkbd", "movienest", "bdhd").map { of(it) })
+    }
+
+    @Test fun oldPermissionsKeepTheirPages() {
+        assertEquals(setOf("popups", "titles", "waiting", "ultra"), StaffPerms.expand(setOf("popups")))
+        assertEquals(setOf("ads", "links"), StaffPerms.expand(setOf("ads")))
+        // Saved since then: only what is ticked.
+        assertEquals(setOf("popups"), StaffPerms.expand(StaffPerms.toSave(setOf("popups"))))
+        assertEquals(StaffPerms.all.size, StaffPerms.all.toSet().size)
+    }
+
+    @Test fun eachPageCanBeGivenAlone() = open(StaffPerms.toSave(setOf("music", "tv", "quality", "community", "waiting")).toList()) { a ->
+        tap(a, "Menu")
+        val seen = AdminPage.entries.filter { tag(a, "menu_${it.name}") != null }.toSet()
+        assertEquals(setOf(AdminPage.DASHBOARD, AdminPage.WAITING, AdminPage.QUALITY, AdminPage.TV, AdminPage.MUSIC, AdminPage.COMMUNITY), seen)
+        tap(tag(a, "menu_MUSIC")); assertTrue(has(a, "YouTube Music"))
+    }
+
+    @Test fun everythingStillLeavesTheOwnersPages() = open(StaffPerms.toSave(StaffPerms.all.toSet()).toList()) { a ->
+        tap(a, "Menu")
+        assertEquals(setOf(AdminPage.CONTROL, AdminPage.LOGIN, AdminPage.TEAM, AdminPage.SETTINGS), AdminPage.entries.filter { tag(a, "menu_${it.name}") == null }.toSet())
+    }
+
+    @Test fun teamShowsEveryPage() = open(null) { a ->
+        tap(a, "Menu"); tap(tag(a, "menu_TEAM")); idle()
+        listOf("Everything below", "Music", "Live TV", "Cinedor Ultra").forEach { assertTrue(it, has(a, it)) }
+        shot(a, "team_perms")
     }
 
     @Test fun moderatorSeesOnlyOwnPages() = open(listOf("feedback", "ads")) { a ->

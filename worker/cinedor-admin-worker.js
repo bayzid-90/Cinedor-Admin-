@@ -119,7 +119,7 @@ async function requireAdmin(request, env, perm = "notify") {
     const f = (await r.json()).fields || {};
     const active = f.active?.booleanValue === true;
     const perms = (f.perms?.arrayValue?.values || []).map((v) => v.stringValue);
-    if (active && perms.includes(perm)) return claims;
+    if (active && [].concat(perm).some((p) => perms.includes(p))) return claims;
   }
   throw new Error("This account is not allowed to do this (admin)");
 }
@@ -156,6 +156,37 @@ async function fcmAccessToken(env) {
   if (!r.ok) throw new Error("Google login failed: " + (data.error_description || data.error));
   fcmTokenCache = { token: data.access_token, until: Date.now() + (data.expires_in - 120) * 1000 };
   return data.access_token;
+}
+
+/** Permissions that change the app's settings (the same list as in firestore.rules). */
+const SETTINGS_PERMS = [
+  "popups", "ads", "titles", "waiting", "ultra", "links", "sections", "servers", "api",
+  "quality", "tv", "music", "community", "brand",
+];
+
+/**
+ * Silent message "the settings changed": phones that have the app open read them again.
+ * It has a topic of its own, so app versions that don't know it never show anything.
+ */
+async function sendRefresh(env) {
+  const token = await fcmAccessToken(env);
+  const r = await fetch(
+    `https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`,
+    {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: {
+          topic: "config",
+          data: { type: "config", at: String(Date.now()) },
+          android: { priority: "NORMAL", ttl: "300s", collapse_key: "config" },
+        },
+      }),
+    }
+  );
+  const data = await r.json();
+  if (!r.ok) throw new Error("FCM error: " + (data.error?.message || r.status));
+  return data.name;
 }
 
 async function sendPush(body, env) {
@@ -542,7 +573,11 @@ export default {
       }
     }
     try {
-      await requireAdmin(request, env, url.pathname === "/send" ? "notify" : "popups");
+      const needs = { "/send": "notify", "/refresh": SETTINGS_PERMS }[url.pathname] || "popups";
+      await requireAdmin(request, env, needs);
+      if (url.pathname === "/refresh" && request.method === "POST") {
+        return json(env, 200, { ok: true, id: await sendRefresh(env) });
+      }
       if (url.pathname === "/send" && request.method === "POST") {
         const id = await sendPush(await request.json(), env);
         return json(env, 200, { ok: true, id });

@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SpaceDashboard
@@ -95,7 +96,8 @@ enum class AdminPage(val group: String, val label: String, val hint: String, val
     TV("App", "Live TV", "Playlist, your own channels and every channel", Icons.Rounded.LiveTv, Color(0xFFF87171)),
     MUSIC("App", "Music", "Songs and YouTube playlists", Icons.Rounded.MusicNote, Color(0xFFE11D48)),
     LOGIN("App", "Login system", "Sign-in for the app's users", Icons.Rounded.ManageAccounts, Color(0xFF2DD4BF)),
-    BRAND("App", "Brand & social", "Community links and the Cinedor voice", Icons.Rounded.Share, Color(0xFF229ED9)),
+    COMMUNITY("App", "Community", "Links on the app's page Cinedor Official Community", Icons.Rounded.Share, Color(0xFF229ED9)),
+    BRAND("App", "Cinedor voice", "What is said when a title starts", Icons.Rounded.RecordVoiceOver, Color(0xFFE11D48)),
 
     TEAM("Admin", "Team", "", Icons.Rounded.AdminPanelSettings, Color(0xFFFF4D5A)),
     SETTINGS("Admin", "Settings", "Notification server and your account", Icons.Rounded.Settings, Color(0xFF94A3B8));
@@ -103,14 +105,26 @@ enum class AdminPage(val group: String, val label: String, val hint: String, val
     /** Moderators only see the pages they were given. */
     fun allowed(store: AdminStore): Boolean = when (this) {
         DASHBOARD -> true
-        NEW -> store.can("notify") || store.can("popups")
+        NEW -> store.can("titles") || store.can("notify") || store.can("popups")
         NOTIFY -> store.can("notify")
         FEEDBACK -> store.can("feedback")
         USERS -> store.can("users")
         PREMIUM -> store.can("premium") || store.can("popups")
-        ADS, LINKS -> store.can("ads")
-        POPUPS, WAITING, ULTRA -> store.can("popups")
-        else -> store.isAdmin
+        ADS -> store.can("ads")
+        LINKS -> store.can("links")
+        POPUPS -> store.can("popups")
+        WAITING -> store.can("waiting")
+        ULTRA -> store.can("ultra")
+        SECTIONS -> store.can("sections")
+        SERVERS -> store.can("servers")
+        API -> store.can("api")
+        QUALITY -> store.can("quality")
+        TV -> store.can("tv")
+        MUSIC -> store.can("music")
+        COMMUNITY -> store.can("community")
+        BRAND -> store.can("brand")
+        // Only the owner: these can shut everybody out.
+        CONTROL, LOGIN, TEAM, SETTINGS -> store.isAdmin
     }
 
     /** ON / OFF light in the menu for pages that are one switch; null for the others. */
