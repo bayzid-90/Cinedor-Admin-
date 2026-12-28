@@ -15,6 +15,7 @@ import com.example.data.remote.Server6Client
 import com.example.data.remote.Server7Client
 import com.example.data.remote.StreamHttp
 import com.example.data.remote.TitleVersions
+import com.example.data.remote.TrueSound
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -99,19 +100,39 @@ object QualityPlans {
         val k = key(item.title)
         val t = all.optJSONObject(k) ?: JSONObject()
         if (order == null) t.remove(part) else {
-            t.put("title", TitleVersions.searchName(item.title).ifBlank { item.title }).put("year", item.year).put("series", series)
-                .put("poster", item.posterUrl).put("id", item.id).put("src", item.source).put("path", item.detailPath)
+            about(t, item, series)
             t.put(part, order.json())
         }
         if (parts(t).isEmpty()) all.remove(k) else all.put(k, t)
         if (all.length() == 0) config.remove("quality")
     }
 
-    fun parts(t: JSONObject): List<String> = t.keys().asSequence().filter { t.optJSONObject(it) != null }.sorted().toList()
+    fun parts(t: JSONObject): List<String> = t.keys().asSequence().filter { it != "set" && t.optJSONObject(it) != null }.sorted().toList()
+
+    // ---- Languages set by hand: "sounds", see [TrueSound] ----
+
+    fun sounds(config: JSONObject?, title: String): Map<String, List<String>> =
+        config?.optJSONObject("sounds")?.optJSONObject(key(title))?.optJSONObject("set")?.let { s -> s.keys().asSequence().associateWith { TrueSound.names(s.optString(it)) } }.orEmpty()
+
+    /** The languages of one row, for the whole title; none = back to what the video and the server say. */
+    fun putSound(config: JSONObject, item: MediaItem, series: Boolean, row: String, languages: List<String>) {
+        val all = config.optJSONObject("sounds") ?: JSONObject().also { config.put("sounds", it) }
+        val k = key(item.title)
+        val t = all.optJSONObject(k) ?: JSONObject()
+        val set = t.optJSONObject("set") ?: JSONObject()
+        if (languages.isEmpty()) set.remove(row) else set.put(row, languages.joinToString(" + "))
+        if (set.length() == 0) all.remove(k) else all.put(k, about(t, item, series).put("set", set))
+        if (all.length() == 0) config.remove("sounds")
+    }
+
+    private fun about(t: JSONObject, item: MediaItem, series: Boolean) =
+        t.put("title", TitleVersions.searchName(item.title).ifBlank { item.title }).put("year", item.year).put("series", series)
+            .put("poster", item.posterUrl).put("id", item.id).put("src", item.source).put("path", item.detailPath)
 
     /** Every title the admin changed, to open again. */
     fun changed(config: JSONObject?): List<Pair<MediaItem, JSONObject>> {
-        val all = config?.optJSONObject("quality") ?: return emptyList()
+        val all = JSONObject()
+        for (name in listOf("sounds", "quality")) config?.optJSONObject(name)?.let { o -> o.keys().forEach { all.put(it, o.optJSONObject(it)) } }
         return all.keys().asSequence().mapNotNull { k ->
             val t = all.optJSONObject(k) ?: return@mapNotNull null
             MediaItem(
@@ -143,6 +164,14 @@ interface QualitySource {
     suspend fun links(item: MediaItem, movie: Boolean, season: Int, episode: Int): List<StreamOption>
     suspend fun check(link: StreamOption): Checked
 
+    /** The languages the phones show for each row, worked out the way they do; missing = nobody knows. */
+    suspend fun languages(item: MediaItem, rows: List<QualityRow>): Map<String, List<String>> {
+        TrueSound.open(item)
+        TrueSound.askFilm(item)
+        TrueSound.look(rows.mapNotNull { it.links.firstOrNull() }, most = 30)
+        return rows.associate { it.key to TrueSound.of(it.links.first()) }.filterValues { it.isNotEmpty() }
+    }
+
     /** [ok] null = can't be told from here. */
     data class Checked(val ok: Boolean?, val note: String, val size: String = "")
 
@@ -153,7 +182,7 @@ interface QualitySource {
         fun setUp(config: JSONObject?) {
             val c = JSONObject((config ?: JSONObject()).toString())
             // Titles keep the names the servers give, and links their own order.
-            c.remove("titleEdits"); c.remove("quality"); c.remove("waiting")
+            c.remove("titleEdits"); c.remove("quality"); c.remove("waiting"); c.remove("sounds")
             ConsoleSource.parse(c.toString())
             Server3Client.allowed = true
             Server4Client.allowed = true

@@ -486,7 +486,7 @@ private fun AdminHome(store: AdminStore, auth: AdminAuth, api: WorkerApi, repo: 
                     }
                 }
                 Box(Modifier.width(1.dp).height(18.dp).background(AdminColors.Line))
-                HeaderIcon(Icons.Rounded.Refresh, "Reload") { load() }
+                HeaderIcon(Icons.Rounded.Refresh, "Reload") { if (tab == AdminPage.USERS && UsersNav.at == UsersNav.At.PHONES) UsersNav.phonesAgain++; load() }
             }
         }
 

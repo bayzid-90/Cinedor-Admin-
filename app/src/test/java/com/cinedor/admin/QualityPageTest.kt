@@ -45,6 +45,8 @@ class QualityPageTest {
     private val asked = mutableListOf<String>()
 
     private inner class Fake : QualitySource {
+        // Inside the 1080p of Server 2 are two sounds; the one of Server 3 is tagged wrong.
+        override suspend fun languages(item: MediaItem, rows: List<QualityRow>) = rows.associate { it.key to if (it.server == 2) listOf("Hindi", "Tamil") else if (it.server == 3) listOf("English") else listOf("Hindi") }
         override suspend fun search(text: String) = listOf(film, show)
         override suspend fun seasons(item: MediaItem) = if (item == show) listOf(1, 2).map { n -> SeasonInfo(n, "Season $n", (1..4).map { EpisodeInfo(n, it, "") }) } else emptyList()
         override suspend fun links(item: MediaItem, movie: Boolean, season: Int, episode: Int): List<StreamOption> { asked += "${item.title}|$movie|$season|$episode"; return links }
@@ -70,7 +72,8 @@ class QualityPageTest {
         }
         idle()
     }
-    @After fun close() { QualitySource.now = Servers }
+    // Nothing may stay half drawn: the next test would wait for it forever.
+    @After fun close() { idle(); a.finish(); idle(); QualitySource.now = Servers }
 
     private val screen = android.graphics.Canvas(android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888))
     private fun idle(n: Int = 14) {
@@ -78,8 +81,10 @@ class QualityPageTest {
         // Drawing places everything, so a finger finds the rows.
         a.window.decorView.draw(screen)
     }
+    /** The page and a dialog over it. */
+    private fun windows(): List<View> = listOf(a.window.decorView) + listOfNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.window?.decorView)
     private fun roots(v: View): List<RootForTest> = (if (v is RootForTest) listOf(v) else emptyList()) + if (v is ViewGroup) (0 until v.childCount).flatMap { roots(v.getChildAt(it)) } else emptyList()
-    private fun nodes(merged: Boolean = true) = roots(a.window.decorView).flatMap { it.semanticsOwner.getAllSemanticsNodes(merged) }
+    private fun nodes(merged: Boolean = true) = windows().flatMap(::roots).flatMap { it.semanticsOwner.getAllSemanticsNodes(merged) }
     private fun SemanticsNode.words() = config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
     private fun has(t: String) = nodes(false).any { n -> n.words().any { t in it } }
     private fun tap(t: String) { nodes().last { n -> n.words().any { it == t } && n.config.getOrNull(SemanticsActions.OnClick) != null }.config[SemanticsActions.OnClick].action!!.invoke(); idle() }
@@ -87,7 +92,10 @@ class QualityPageTest {
     private fun order() = nodes(false).mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag)?.takeIf { t -> t.startsWith("row_") }?.let { t -> t.removePrefix("row_") to it.positionInRoot.y } }.sortedBy { it.second }.map { it.first }
     private fun switches() = nodes(false).filter { it.config.getOrNull(SemanticsProperties.ToggleableState) != null }.sortedBy { it.positionInRoot.y }
     private fun find(name: String) { tag("quality_search").config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(name)); idle() }
-    private fun openTitle(name: String) { find(name); tap(name) }
+    private fun openTitle(name: String) {
+        find(name)
+        tap(name)
+    }
 
     /** A real finger on the lines at the right of a row. */
     private fun drag(key: String, rows: Float) {
@@ -104,6 +112,7 @@ class QualityPageTest {
     private fun shot(name: String) {
         val out = System.getenv("SCREENSHOT_DIR") ?: return
         val v = a.window.decorView; val b = android.graphics.Bitmap.createBitmap(v.width, v.height, android.graphics.Bitmap.Config.ARGB_8888); v.draw(android.graphics.Canvas(b))
+        windows().drop(1).forEach { d -> val c = android.graphics.Canvas(b); c.drawColor(0x99000000.toInt()); c.translate((v.width - d.width) / 2f, (v.height - d.height) / 2f); d.draw(c) }
         File(out, "real_$name.png").outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
     }
 
@@ -164,6 +173,22 @@ class QualityPageTest {
         assertEquals("3|720p|hindi", t.getJSONObject("s2e3").getJSONArray("play").getString(0))
         tap("Back"); find(""); shot("list")
         assertTrue(has("Series · whole series, S2 E3"))
+    }
+
+    @Test fun aWrongLanguageIsPutRight() {
+        fun press(t: String) { tag(t).config[SemanticsActions.OnClick].action!!.invoke(); idle() }
+        openTitle("Kalki 2898 AD"); val row = order().first { it.startsWith("3|") }
+        assertTrue("Inside the video, not the server's Dual Audio", has("Hindi + Tamil") && !has("Dual Audio")); assertTrue(has("English")); shot("lang_list")
+        press("lang_$row"); assertTrue(has("Now: English")); tap("English"); tap("Hindi"); shot("lang_dialog"); tap("Save")
+        fun set() = saves.last().optJSONObject("sounds")?.getJSONObject("kalki 2898 ad")?.getJSONObject("set")
+        assertEquals("Hindi", set()!!.getString(row)); assertFalse("The order isn't touched", saves.last().has("quality")); assertFalse(has("Now: "))
+        // The phones read just that.
+        com.example.data.remote.TrueSound.update(saves.last().getJSONObject("sounds")); com.example.data.remote.TrueSound.open(film)
+        val l = links.first { com.example.data.remote.QualityPlan.key(it) == row }; com.example.data.remote.TrueSound.learn(l, listOf("English")); assertEquals(listOf("Hindi"), com.example.data.remote.TrueSound.of(l)); com.example.data.remote.TrueSound.forget()
+        // Several sounds, in the order they were tapped; a failed save changes nothing.
+        val two = order().first { it.startsWith("2|") }; press("lang_$two"); tap("1 Hindi"); tap("Bangla"); fail = true; tap("Save"); assertFalse(config.getJSONObject("sounds").toString().contains("Bangla")); fail = false; tap("Save"); assertEquals("Tamil + Bangla", set()!!.getString(two))
+        tap("Back"); find(""); assertTrue(has("Movie · language")); tap("Kalki 2898 AD")
+        listOf(row, two).forEach { press("lang_$it"); tap("Undo") }; assertFalse(saves.last().has("sounds"))
     }
 
     @Test fun lastOneCannotBeSwitchedOff() {

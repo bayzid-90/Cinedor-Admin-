@@ -647,6 +647,49 @@ data class FeedbackEntry(
     val isFixed get() = status == "fixed"
 }
 
+/**
+ * The phones people really use. The app's own tests once wrote themselves down as phones called "Robolectric";
+ * those are left out by the question itself, so they cost no reads either.
+ */
+internal object RealPhones {
+    /** For every question about phones: the list and the count always agree. */
+    val only: JSONObject get() = JSONObject().put("fieldFilter", JSONObject().put("field", JSONObject().put("fieldPath", "brand"))
+        .put("op", "NOT_EQUAL").put("value", JSONObject().put("stringValue", "Robolectric")))
+
+    private val fields = listOf("country", "countryName", "brand", "model", "android", "appVersion", "lastSeen")
+
+    /** Every one of them, however many there are, [page] at a time. */
+    fun all(docs: String, headers: () -> Map<String, String>, page: Int = 1000, check: (HttpResult) -> Unit): List<DeviceInfo> {
+        fun by(f: String) = JSONObject().put("field", JSONObject().put("fieldPath", f)).put("direction", "ASCENDING")
+        val out = ArrayList<DeviceInfo>()
+        var after: JSONObject? = null
+        while (true) {
+            val q = JSONObject().put("from", JSONArray().put(JSONObject().put("collectionId", "devices"))).put("where", only)
+                .put("select", JSONObject().put("fields", JSONArray(fields.map { JSONObject().put("fieldPath", it) })))
+                .put("orderBy", JSONArray().put(by("brand")).put(by("__name__"))).put("limit", page)
+            after?.let { q.put("startAt", it) }
+            val r = http("$docs:runQuery", "POST", JSONObject().put("structuredQuery", q).toString(), headers = headers())
+            check(r)
+            val got = JSONArray(r.body).let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optJSONObject("document") } }
+            got.forEach { d ->
+                val f = d.optJSONObject("fields")
+                fun v(name: String) = f?.optJSONObject(name)?.let { o -> o.optString("stringValue").ifBlank { o.optString("timestampValue") } }.orEmpty()
+                out += DeviceInfo(
+                    uid = d.optString("name").substringAfterLast('/'),
+                    country = v("country"), countryName = v("countryName"),
+                    brand = v("brand"), model = v("model"), android = v("android"),
+                    appVersion = v("appVersion"), lastSeen = v("lastSeen"),
+                    firstSeen = d.optString("createTime")
+                )
+            }
+            if (got.size < page) return out
+            val last = got.last()
+            // "before" = false: go on after this one.
+            after = JSONObject().put("values", JSONArray().put(last.getJSONObject("fields").getJSONObject("brand")).put(JSONObject().put("referenceValue", last.getString("name")))).put("before", false)
+        }
+    }
+}
+
 /** Reads phone stats and feedback from Firestore as the admin (rules allow only the admin UID). */
 class CloudAdmin(private val auth: AdminAuth) {
     companion object { @Volatile private var devicesCache: Pair<Long, List<DeviceInfo>>? = null }
@@ -683,29 +726,7 @@ class CloudAdmin(private val auth: AdminAuth) {
     }
 
     private suspend fun loadDevices(): List<DeviceInfo> = withContext(Dispatchers.IO) {
-        val out = mutableListOf<DeviceInfo>()
-        var pageToken = ""
-        repeat(10) {
-            val url = "$docs/devices?pageSize=300" + if (pageToken.isNotBlank()) "&pageToken=" + URLEncoder.encode(pageToken, "UTF-8") else ""
-            val r = http(url, headers = bearer())
-            check(r)
-            val j = JSONObject(r.body)
-            val arr = j.optJSONArray("documents")
-            if (arr != null) for (i in 0 until arr.length()) {
-                val d = arr.optJSONObject(i) ?: continue
-                val f = d.optJSONObject("fields")
-                out += DeviceInfo(
-                    uid = d.optString("name").substringAfterLast('/'),
-                    country = v(f, "country"), countryName = v(f, "countryName"),
-                    brand = v(f, "brand"), model = v(f, "model"), android = v(f, "android"),
-                    appVersion = v(f, "appVersion"), lastSeen = v(f, "lastSeen"),
-                    firstSeen = d.optString("createTime")
-                )
-            }
-            pageToken = j.optString("nextPageToken")
-            if (pageToken.isBlank()) return@withContext out
-        }
-        out
+        RealPhones.all(docs, ::bearer) { check(it) }
     }
 
     suspend fun feedback(): List<FeedbackEntry> = withContext(Dispatchers.IO) {

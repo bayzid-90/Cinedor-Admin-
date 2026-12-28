@@ -106,7 +106,7 @@ object AdminWatch {
 
         // 3. New users (phones that opened the app).
         if (store.can("users")) runCatching {
-            val n = count(auth, "devices", null)
+            val n = count(auth, "devices", RealPhones.only)
             val seen = p.getLong("devices", -1L)
             if (seen >= 0 && n > seen) messages += Triple("${n - seen} new user" + (if (n - seen > 1) "s" else ""), "Total users: $n", "")
             p.edit().putLong("devices", n).apply()

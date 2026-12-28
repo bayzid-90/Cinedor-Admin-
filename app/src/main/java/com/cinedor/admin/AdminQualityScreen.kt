@@ -124,7 +124,7 @@ private fun SearchPage(config: JSONObject, version: Int, query: String, onQuery:
                 TitleRow(
                     m.posterUrl, m.title,
                     listOf(m.year, if (m.isSeriesLike) "Series" else "Movie", TitleVersions.displayName(TitleVersions.serverOf(m))).filter { it.isNotBlank() }.joinToString(" · "),
-                    QualityPlans.entry(config, m.title) != null
+                    QualityPlans.entry(config, m.title) != null || QualityPlans.sounds(config, m.title).isNotEmpty()
                 ) { onOpen(m) }
             }
         } else {
@@ -133,7 +133,7 @@ private fun SearchPage(config: JSONObject, version: Int, query: String, onQuery:
             changed.forEach { (m, t) ->
                 val parts = QualityPlans.parts(t)
                 val episodes = parts.filter { it != "all" }.map { it.uppercase().replace("E", " E") }
-                val what = if (!m.isSeriesLike) "Movie" else "Series · " + (listOfNotNull("whole series".takeIf { "all" in parts }) + episodes).take(3).joinToString(", ") + if (parts.size > 3) "…" else ""
+                val what = if (parts.isEmpty()) (if (m.isSeriesLike) "Series" else "Movie") + " · language" else if (!m.isSeriesLike) "Movie" else "Series · " + (listOfNotNull("whole series".takeIf { "all" in parts }) + episodes).take(3).joinToString(", ") + if (parts.size > 3) "…" else ""
                 TitleRow(m.posterUrl, m.title, what, false) { onOpen(m) }
             }
         }
@@ -193,6 +193,32 @@ private fun TitlePage(item: MediaItem, config: JSONObject, version: Int, onBack:
     var server by remember { mutableIntStateOf(0) }
     val checks = remember(links) { mutableStateMapOf<String, QualitySource.Checked>() }
     var checking by remember(links) { mutableStateOf(false) }
+    // The languages the phones show, and the ones set here.
+    var heard by remember(links) { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
+    LaunchedEffect(rows) {
+        if (rows.isNotEmpty()) heard = try { QualitySource.now.languages(item, rows) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyMap() }
+    }
+    val fixed = remember(version) { QualityPlans.sounds(config, item.title) }
+    var asking by remember { mutableStateOf<QualityRow?>(null) }
+
+    fun storeSound(r: QualityRow, languages: List<String>) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val before = config.optJSONObject("sounds")?.toString()
+            QualityPlans.putSound(config, item, series, r.key, languages)
+            try {
+                onSave(config)
+                asking = null
+                Toast.makeText(context, "Published. Phones use it after they refresh", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                if (before == null) config.remove("sounds") else config.put("sounds", JSONObject(before))
+                if (e is CancellationException) throw e
+                Toast.makeText(context, e.message ?: "Couldn't save", Toast.LENGTH_LONG).show()
+            } finally { busy = false }
+        }
+    }
+    asking?.let { r -> LanguageDialog(r, fixed[r.key].orEmpty(), heard[r.key].orEmpty(), busy, { asking = null }) { storeSound(r, it) } }
 
     fun store(o: QualityOrder?, done: String) {
         if (busy) return
@@ -304,7 +330,8 @@ private fun TitlePage(item: MediaItem, config: JSONObject, version: Int, onBack:
                 shown.isEmpty() -> Note(emptyNote(server, download, rows))
                 else -> Rows(
                     shown, { all.indexOf(it) + 1 }, first?.key, if (download) "Shown first" else "Plays first", download, ::isOff, checks,
-                    serverOn = { QualityPlans.serverOn(config, it) },
+                    serverOn = { QualityPlans.serverOn(config, it) }, language = { (fixed[it.key] ?: heard[it.key])?.joinToString(" + ") ?: it.language },
+                    byHand = { it.key in fixed }, onLanguage = { asking = it },
                     onMove = { from, to ->
                         fun move(l: List<String>): List<String> {
                             val target = l.indexOf(to)
@@ -352,7 +379,8 @@ private fun ChipRow(content: @Composable RowScope.() -> Unit) =
 @Composable
 private fun Rows(
     rows: List<QualityRow>, place: (QualityRow) -> Int, first: String?, firstText: String, download: Boolean, isOff: (QualityRow) -> Boolean,
-    checks: Map<String, QualitySource.Checked>, serverOn: (Int) -> Boolean, onMove: (String, String) -> Unit, onSwitch: (QualityRow, Boolean) -> Unit
+    checks: Map<String, QualitySource.Checked>, serverOn: (Int) -> Boolean, language: (QualityRow) -> String, byHand: (QualityRow) -> Boolean, onLanguage: (QualityRow) -> Unit,
+    onMove: (String, String) -> Unit, onSwitch: (QualityRow, Boolean) -> Unit
 ) {
     val latest by rememberUpdatedState(rows)
     val move by rememberUpdatedState(onMove)
@@ -379,10 +407,15 @@ private fun Rows(
                                 }
                             }
                             val size = r.size.ifBlank { QualityPlans.sizeText(checks[r.key]?.size.orEmpty()) }
-                            Text(
-                                listOf(TitleVersions.displayName(r.server) + if (serverOn(r.server)) "" else " (off)", r.language, size).filter { it.isNotBlank() }.joinToString(" · "),
-                                color = AdminColors.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
+                            Row(Modifier.clip(RoundedCornerShape(6.dp)).testTag("lang_${r.key}").clickable { onLanguage(r) }, verticalAlignment = Alignment.CenterVertically) {
+                                Text(TitleVersions.displayName(r.server) + (if (serverOn(r.server)) "" else " (off)") + " · ", color = AdminColors.Muted, fontSize = 12.sp, maxLines = 1)
+                                Text(
+                                    language(r), color = if (byHand(r)) AdminColors.RedBright else AdminColors.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Icon(Icons.Rounded.Edit, "Change language", tint = AdminColors.Muted, modifier = Modifier.padding(start = 4.dp).size(12.dp))
+                                if (size.isNotBlank()) Text(" · $size", color = AdminColors.Muted, fontSize = 12.sp, maxLines = 1)
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 when {
                                     r.canWatch && r.canSave -> Tag(Icons.Rounded.DoneAll, "Stream + Download", Both)
@@ -422,6 +455,44 @@ private fun Rows(
         }
     }
 }
+
+/** Which language a link is in, when the video or its server says it wrong. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LanguageDialog(r: QualityRow, own: List<String>, heard: List<String>, busy: Boolean, onDismiss: () -> Unit, onSave: (List<String>) -> Unit) {
+    var picked by remember(r.key) { mutableStateOf(own.ifEmpty { heard }) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss, containerColor = AdminColors.Card,
+        title = { Text("Language", color = AdminColors.Text, fontSize = 19.sp, fontWeight = FontWeight.Black) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("${TitleVersions.displayName(r.server)} · ${r.quality}", color = AdminColors.Text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                Text("Now: " + own.ifEmpty { heard }.joinToString(" + ").ifEmpty { "not known" } + if (own.isEmpty()) "" else " (set by you)", color = AdminColors.Muted, fontSize = 12.5.sp)
+                Text("Several sounds in one video? Tap them in the video's order.", color = AdminColors.Muted, fontSize = 12.5.sp)
+                Spacer(Modifier.height(12.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (Languages + picked).distinct().forEach { l ->
+                        val at = picked.indexOf(l)
+                        Chip(if (at >= 0 && picked.size > 1) "${at + 1} $l" else l, at >= 0) { picked = if (at >= 0) picked - l else picked + l }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            val can = !busy && picked.isNotEmpty() && picked != own
+            androidx.compose.material3.TextButton(onClick = { onSave(picked) }, enabled = can) { Text("Save", color = if (can) AdminColors.RedBright else AdminColors.Muted, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            if (own.isNotEmpty()) androidx.compose.material3.TextButton(onClick = { onSave(emptyList()) }, enabled = !busy) { Text("Undo", color = AdminColors.Text) }
+            androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel", color = AdminColors.Muted) }
+        }
+    )
+}
+
+private val Languages = listOf(
+    "Hindi", "Bangla", "English", "Tamil", "Telugu", "Malayalam", "Kannada", "Urdu", "Korean", "Japanese", "Chinese", "Turkish",
+    "Arabic", "Spanish", "Latin Spanish", "French", "Portuguese", "Indonesian", "Thai", "Russian"
+)
 
 /** How it opens in the app, or what "Check" found. */
 @Composable

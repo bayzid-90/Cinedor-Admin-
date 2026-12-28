@@ -5,6 +5,7 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -74,6 +75,37 @@ class UsersTest {
         val p = run { admin.page(run { admin.search("482913") }.first()) }
         assertEquals("Bangladesh", p.country); assertEquals("1.0.137", p.app); assertEquals(4, p.invited); assertEquals("promax", p.plan!!.plan); assertEquals(1, p.codes.size); assertEquals(2, p.user.phones.size)
         assertEquals("pro", run { admin.page(phone) }.plan!!.plan)
+    }
+
+    @Test fun everyRealPhoneIsCountedAndNoRobot() {
+        // More than one page of one brand, so the pages break in the middle of it; robots in between.
+        val brands = listOf("Samsung", "Samsung", "Samsung", "Xiaomi", "Robolectric", "realme", "", "Robolectric", "vivo")
+        (1..1800).chunked(450).forEach { l -> commit(l.map { i -> val b = brands[i % brands.size]; doc("devices/ph$i", "country" to s("BD"), "brand" to s(b), "model" to s("M$i"), "appVersion" to s("1.0.${i % 64}"), "lastSeen" to t(now - i * 60_000L)) }) }
+        val real = (1..1800).filter { brands[it % brands.size] != "Robolectric" }.map { "ph$it" } + "dev1"
+        fun auth() = mapOf("Authorization" to "Bearer " + jwt(who))
+        for (page in listOf(1000, 300, real.size)) {
+            val l = RealPhones.all("http://$host/v1/$docs", ::auth, page) { assertEquals(it.body, 200, it.code) }
+            assertEquals("None twice, none missing", real.sorted(), l.map { it.uid }.sorted()); assertTrue(l.none { it.brand == "Robolectric" })
+            assertEquals("1.0.5", l.first { it.uid == "ph69" }.appVersion); assertTrue(l.all { it.firstSeen.isNotBlank() && it.lastSeen.isNotBlank() })
+        }
+        // The notification counts with the same question.
+        val q = JSONObject().put("structuredAggregationQuery", JSONObject().put("structuredQuery", JSONObject().put("from", JSONArray().put(JSONObject().put("collectionId", "devices"))).put("where", RealPhones.only))
+            .put("aggregations", JSONArray().put(JSONObject().put("alias", "n").put("count", JSONObject()))))
+        val r = http("http://$host/v1/$docs:runAggregationQuery", "POST", q.toString(), headers = auth()); assertTrue(r.body, "\"${real.size}\"" in r.body)
+        who = "stranger"; assertNotEquals(200, runCatching { RealPhones.all("http://$host/v1/$docs", ::auth) { if (it.code != 200) error("no") }; 200 }.getOrDefault(403))
+    }
+
+    @Test fun thePhonesPage() {
+        fun iso(ms: Long) = java.time.Instant.ofEpochMilli(ms).toString()
+        val h = 3600_000L; val r = java.util.Random(3)
+        val lands = listOf("BD" to "Bangladesh", "BD" to "Bangladesh", "IN" to "India", "ID" to "Indonesia", "SA" to "Saudi Arabia"); val makes = listOf("Xiaomi" to "Redmi Note 12", "Samsung" to "SM-S928B", "Realme" to "RMX3710", "Vivo" to "V2206", "OPPO" to "CPH2387")
+        val l = (1..3627).map { i -> val c = lands[r.nextInt(5)]; val m = makes[r.nextInt(5)]; DeviceInfo("u$i", c.first, c.second, m.first, m.second, "${11 + r.nextInt(5)}", "1.0.${listOf(64, 63, 60, 30)[r.nextInt(4)]}", iso(now - r.nextInt(500) * h), iso(now - (500 + r.nextInt(900)) * h)) }
+        val kept = CloudAdmin::class.java.getDeclaredField("devicesCache").apply { isAccessible = true }
+        kept.set(null, now to l)
+        val a = org.robolectric.Robolectric.buildActivity(ComponentActivity::class.java).setup().get(); val store = AdminStore(c)
+        a.setContent { androidx.compose.material3.MaterialTheme(androidx.compose.material3.darkColorScheme()) { androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().background(Color.Black).padding(top = 12.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) { UsersSection(CloudAdmin(AdminAuth(store))) } } }
+        wait(a) { nodes(a).any { "3627" in texts(it) } }; assertTrue(nodes(a).none { n -> texts(n).any { "Robolectric" in it } }); shot(a, "phones_new")
+        kept.set(null, null); a.finish(); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
     }
 
     @Test fun changeAndUndo() {

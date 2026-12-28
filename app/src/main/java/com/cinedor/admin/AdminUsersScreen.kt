@@ -43,6 +43,9 @@ object UsersNav {
     var at by mutableStateOf(At.ALL)
     var user by mutableStateOf<AppUser?>(null)
     val picked = mutableStateMapOf<String, AppUser>()
+    /** One more each time the Phones page is reloaded by hand, and the one already counted. */
+    var phonesAgain by mutableStateOf(0)
+    var phonesRead = 0
     val title: String get() = when (at) {
         At.ALL -> "Users"; At.ONE -> user?.name.orEmpty().ifBlank { "User" }; At.CONTROLS -> "Controls"; At.PREMIUM -> "Premium"
         At.SPECIAL -> "Special"; At.MANY -> "Many users"; At.PHONES -> "Phones"

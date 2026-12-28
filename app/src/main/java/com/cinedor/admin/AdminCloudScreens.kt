@@ -79,8 +79,13 @@ private fun flag(code: String): String =
 fun UsersSection(cloud: CloudAdmin) {
     var devices by remember { mutableStateOf<List<DeviceInfo>?>(null) }
     var error by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        runCatching { cloud.devices() }.onSuccess { devices = it }.onFailure { error = it.message ?: "Couldn't load users" }
+    val again = UsersNav.phonesAgain
+    LaunchedEffect(again) {
+        // The Reload button at the top counts anew; otherwise the last count is used for a while.
+        val force = again != UsersNav.phonesRead
+        UsersNav.phonesRead = again
+        if (force) { devices = null; error = "" }
+        runCatching { cloud.devices(force) }.onSuccess { devices = it }.onFailure { error = it.message ?: "Couldn't load users" }
     }
     SectionTitle("Users", "Where Cinedor is used and on which phones")
     val list = devices
@@ -174,7 +179,7 @@ private fun BarCard(title: String, icon: androidx.compose.ui.graphics.vector.Ima
                 Text(
                     "$n · ${(frac * 100).toInt()}%",
                     color = AdminColors.Muted, fontSize = 11.5.sp,
-                    modifier = Modifier.weight(0.15f).padding(start = 8.dp), maxLines = 1
+                    modifier = Modifier.width(82.dp).padding(start = 8.dp), maxLines = 1
                 )
             }
         }
