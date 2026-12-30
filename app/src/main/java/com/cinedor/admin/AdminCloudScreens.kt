@@ -81,7 +81,7 @@ fun UsersSection(cloud: CloudAdmin) {
     var error by remember { mutableStateOf("") }
     val again = UsersNav.phonesAgain
     LaunchedEffect(again) {
-        // The Reload button at the top counts anew; otherwise the last count is used for a while.
+        // The Reload button at the top counts anew; otherwise the last count is used for half a day.
         val force = again != UsersNav.phonesRead
         UsersNav.phonesRead = again
         if (force) { devices = null; error = "" }
@@ -100,11 +100,13 @@ fun UsersSection(cloud: CloudAdmin) {
         }
         return
     }
-    val now = System.currentTimeMillis()
+    // The numbers are those of the moment the phones were read ("active today" doesn't shrink as the list gets older).
+    val now = cloud.devicesAt.takeIf { it > 0 } ?: System.currentTimeMillis()
     val active24 = list.count { now - parseIso(it.lastSeen) < 24 * 3600_000L }
     val active7 = list.count { now - parseIso(it.lastSeen) < 7 * 24 * 3600_000L }
     // Installs = phones that opened Cinedor for the first time (Firestore createTime).
     val dayStart = java.util.Calendar.getInstance().apply {
+        timeInMillis = now
         set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
         set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
     }.timeInMillis
@@ -117,6 +119,10 @@ fun UsersSection(cloud: CloudAdmin) {
         val age = now - parseIso(it.lastSeen)
         it.lastSeen.isNotBlank() && age >= 7 * 24 * 3600_000L && age < 8 * 24 * 3600_000L
     }
+    Text(
+        "Counted " + SimpleDateFormat("d MMM, h:mm a", Locale.US).format(java.util.Date(now)) + ". Tap Reload for the newest.",
+        color = AdminColors.Muted, fontSize = 11.5.sp, modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 8.dp)
+    )
     Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         StatTile(Icons.Rounded.Groups, "Total phones", list.size.toString(), Color(0xFFA78BFA), Modifier.weight(1f))
         StatTile(Icons.Rounded.Whatshot, "Active today", active24.toString(), AdminColors.Green, Modifier.weight(1f))

@@ -230,7 +230,10 @@ class WorkerApi(private val store: AdminStore, private val auth: AdminAuth) {
             "/send", "POST",
             JSONObject().put("title", title).put("body", body).put("image", image).put("link", link).put("topic", topic)
                 .put("images", JSONArray(images))
-        ).optString("id")
+        ).optString("id").also {
+            // The worker has added it to the app's inbox list: the oldest one leaves.
+            if (topic == "all") runCatching { CloudAdmin(auth).tidyNotices() }
+        }
     }
 
     /** A silent message to the phones: "the settings changed, read them again". */
@@ -672,14 +675,23 @@ internal object RealPhones {
     private val fields = listOf("country", "countryName", "brand", "model", "android", "appVersion", "lastSeen")
 
     /** Every one of them, however many there are, [page] at a time. */
-    fun all(docs: String, headers: () -> Map<String, String>, page: Int = 1000, check: (HttpResult) -> Unit): List<DeviceInfo> {
+    fun all(docs: String, headers: () -> Map<String, String>, page: Int = 1000, check: (HttpResult) -> Unit): List<DeviceInfo> =
+        list(docs, headers, page, "brand", only, check)
+
+    /** Only the phones that opened the app at [from] (milliseconds) or later. */
+    fun since(docs: String, headers: () -> Map<String, String>, from: Long, page: Int = 1000, check: (HttpResult) -> Unit): List<DeviceInfo> =
+        list(docs, headers, page, "lastSeen", JSONObject().put("fieldFilter", JSONObject().put("field", JSONObject().put("fieldPath", "lastSeen"))
+            .put("op", "GREATER_THAN_OR_EQUAL").put("value", JSONObject().put("timestampValue", isoTime(from)))), check)
+            .filter { it.brand != "Robolectric" }
+
+    private fun list(docs: String, headers: () -> Map<String, String>, page: Int, order: String, where: JSONObject, check: (HttpResult) -> Unit): List<DeviceInfo> {
         fun by(f: String) = JSONObject().put("field", JSONObject().put("fieldPath", f)).put("direction", "ASCENDING")
         val out = ArrayList<DeviceInfo>()
         var after: JSONObject? = null
         while (true) {
-            val q = JSONObject().put("from", JSONArray().put(JSONObject().put("collectionId", "devices"))).put("where", only)
+            val q = JSONObject().put("from", JSONArray().put(JSONObject().put("collectionId", "devices"))).put("where", where)
                 .put("select", JSONObject().put("fields", JSONArray(fields.map { JSONObject().put("fieldPath", it) })))
-                .put("orderBy", JSONArray().put(by("brand")).put(by("__name__"))).put("limit", page)
+                .put("orderBy", JSONArray().put(by(order)).put(by("__name__"))).put("limit", page)
             after?.let { q.put("startAt", it) }
             val r = http("$docs:runQuery", "POST", JSONObject().put("structuredQuery", q).toString(), headers = headers())
             check(r)
@@ -698,103 +710,10 @@ internal object RealPhones {
             if (got.size < page) return out
             val last = got.last()
             // "before" = false: go on after this one.
-            after = JSONObject().put("values", JSONArray().put(last.getJSONObject("fields").getJSONObject("brand")).put(JSONObject().put("referenceValue", last.getString("name")))).put("before", false)
+            after = JSONObject().put("values", JSONArray().put(last.getJSONObject("fields").getJSONObject(order)).put(JSONObject().put("referenceValue", last.getString("name")))).put("before", false)
         }
     }
 }
-
-/** Reads phone stats and feedback from Firestore as the admin (rules allow only the admin UID). */
-class CloudAdmin(private val auth: AdminAuth) {
-    companion object { @Volatile private var devicesCache: Pair<Long, List<DeviceInfo>>? = null }
-
-    private val docs = "https://firestore.googleapis.com/v1/projects/cinedor-60aac/databases/(default)/documents"
-
-    private fun bearer() = mapOf("Authorization" to "Bearer " + auth.token())
-
-    private fun v(f: JSONObject?, name: String): String {
-        val o = f?.optJSONObject(name) ?: return ""
-        return o.optString("stringValue").ifBlank { o.optString("timestampValue") }
-    }
-
-    private fun check(r: HttpResult) {
-        if (r.code in 200..299) return
-        val msg = runCatching { JSONObject(r.body).optJSONObject("error")?.optString("message") }.getOrNull().orEmpty()
-        throw AdminException(
-            when {
-                r.code == 403 -> "Firestore blocked the request. Publish the Cinedor Firestore rules."
-                r.code == 404 || "does not exist" in msg -> "Firestore database isn't created yet."
-                else -> msg.ifBlank { "Firestore error ${r.code}" }
-            }
-        )
-    }
-
-    /**
-     * Every phone is one Firestore read, and Firebase's free plan allows 50,000 reads a day, so the
-     * list is kept for 30 minutes instead of being read again each time Home opens.
-     */
-    suspend fun devices(force: Boolean = false): List<DeviceInfo> {
-        val c = devicesCache
-        if (!force && c != null && System.currentTimeMillis() - c.first < 30 * 60_000L) return c.second
-        return loadDevices().also { devicesCache = System.currentTimeMillis() to it }
-    }
-
-    private suspend fun loadDevices(): List<DeviceInfo> = withContext(Dispatchers.IO) {
-        RealPhones.all(docs, ::bearer) { check(it) }
-    }
-
-    suspend fun feedback(): List<FeedbackEntry> = withContext(Dispatchers.IO) {
-        val q = JSONObject().put(
-            "structuredQuery", JSONObject()
-                .put("from", JSONArray().put(JSONObject().put("collectionId", "feedback")))
-                .put("orderBy", JSONArray().put(JSONObject().put("field", JSONObject().put("fieldPath", "createdAt")).put("direction", "DESCENDING")))
-                .put("limit", 300)
-        )
-        val r = http("$docs:runQuery", "POST", q.toString(), headers = bearer())
-        check(r)
-        val arr = JSONArray(r.body)
-        (0 until arr.length()).mapNotNull { i ->
-            val d = arr.optJSONObject(i)?.optJSONObject("document") ?: return@mapNotNull null
-            val f = d.optJSONObject("fields")
-            FeedbackEntry(
-                id = d.optString("name").substringAfterLast('/'),
-                uid = v(f, "uid"), category = v(f, "category"), message = v(f, "message"), contact = v(f, "contact"),
-                status = v(f, "status").ifBlank { "open" }, reply = v(f, "reply"), device = v(f, "device"),
-                country = v(f, "country"), appVersion = v(f, "appVersion"), createdAt = v(f, "createdAt")
-            )
-        }
-    }
-
-    suspend fun setStatus(id: String, fixed: Boolean, reply: String) = withContext(Dispatchers.IO) {
-        val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
-            .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
-        val fields = JSONObject()
-            .put("status", JSONObject().put("stringValue", if (fixed) "fixed" else "open"))
-            .put("reply", JSONObject().put("stringValue", reply))
-            .put("fixedAt", JSONObject().put("timestampValue", now))
-        val mask = "updateMask.fieldPaths=status&updateMask.fieldPaths=reply&updateMask.fieldPaths=fixedAt"
-        val r = http("$docs/feedback/$id?$mask", "POST", JSONObject().put("fields", fields).toString(),
-            headers = bearer() + ("X-HTTP-Method-Override" to "PATCH"))
-        check(r)
-    }
-
-    /** Saves a sent notification so it also appears in every phone's 🔔 inbox. */
-    suspend fun logNotification(title: String, body: String, image: String, link: String) = withContext(Dispatchers.IO) {
-        val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
-            .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
-        val fields = JSONObject()
-            .put("title", JSONObject().put("stringValue", title))
-            .put("body", JSONObject().put("stringValue", body))
-            .put("image", JSONObject().put("stringValue", image))
-            .put("link", JSONObject().put("stringValue", link))
-            .put("at", JSONObject().put("timestampValue", now))
-        check(http("$docs/notifications", "POST", JSONObject().put("fields", fields).toString(), headers = bearer()))
-    }
-
-    suspend fun delete(id: String) = withContext(Dispatchers.IO) {
-        check(http("$docs/feedback/$id", "DELETE", headers = bearer()))
-    }
-}
-
 
 /** Titles straight from the Cinedor app's own catalog (same server the app uses). */
 object CinedorCatalog {

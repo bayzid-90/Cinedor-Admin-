@@ -68,9 +68,10 @@ object AdminWatch {
 
         // 1. Feedback and crash reports (newest first).
         if (store.can("feedback")) runCatching {
-            val list = CloudAdmin(auth).feedback()
-            val newest = list.firstOrNull()?.createdAt.orEmpty()
             val seen = p.getString("feedback_at", null)
+            // Only what is new: this runs every 15 minutes, and each message read counts for Firebase's free limit.
+            val list = CloudAdmin(auth).newFeedback(seen)
+            val newest = list.firstOrNull()?.createdAt.orEmpty()
             if (seen != null) {
                 val fresh = list.filter { it.createdAt > seen }
                 val crashes = fresh.filter { it.category.equals("Crash report", true) }
@@ -91,6 +92,12 @@ object AdminWatch {
                 }
             }
             if (newest.isNotBlank()) p.edit().putString("feedback_at", newest).apply()
+        }
+
+        // The app's inbox list stays short, whoever sent something.
+        if (store.can("notify") && System.currentTimeMillis() - p.getLong("notices_tidy_at", 0L) !in 0 until 6 * 3600_000L) runCatching {
+            CloudAdmin(auth).tidyNotices()
+            p.edit().putLong("notices_tidy_at", System.currentTimeMillis()).apply()
         }
 
         // 2. Premium codes used.

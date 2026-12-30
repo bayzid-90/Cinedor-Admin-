@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity() {
         val auth = AdminAuth(store)
         val api = WorkerApi(store, auth)
         val repo = ConfigRepo(store, api, auth)
-        val cloud = CloudAdmin(auth)
+        val cloud = CloudAdmin(auth, noBackupFilesDir)
         val team = TeamAdmin(store, auth)
         // Alerts for new feedback, crash reports, premium codes, users and Server 2 uploads.
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -210,7 +210,7 @@ class MainActivity : ComponentActivity() {
                     var loggedIn by remember { mutableStateOf(auth.isLoggedIn) }
                     if (loggedIn) {
                         AdminHome(store, auth, api, repo, cloud, team, startTab = startTab, startTitle = startTitle, onLogout = {
-                            auth.logout(); loggedIn = false; AdminWatch.cancel(applicationContext)
+                            auth.logout(); loggedIn = false; CloudAdmin.forget(noBackupFilesDir); AdminWatch.cancel(applicationContext)
                         })
                     } else {
                         LoginScreen(store, auth, onDone = { loggedIn = true; AdminWatch.schedule(applicationContext) })
